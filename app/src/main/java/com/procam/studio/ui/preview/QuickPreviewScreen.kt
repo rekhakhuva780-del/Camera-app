@@ -1,6 +1,8 @@
 package com.procam.studio.ui.preview
 
 import android.net.Uri
+import android.widget.MediaController
+import android.widget.VideoView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -20,13 +22,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
 import com.procam.studio.ui.theme.CameraBlack
 import com.procam.studio.ui.theme.OverlayScrim
 
 @Composable
 fun QuickPreviewScreen(
-    photoUri: Uri,
+    mediaUri: Uri,
+    isVideo: Boolean,
     onBack: () -> Unit
 ) {
     Box(
@@ -34,12 +38,32 @@ fun QuickPreviewScreen(
             .fillMaxSize()
             .background(CameraBlack)
     ) {
-        AsyncImage(
-            model = photoUri,
-            contentDescription = "Captured Photo",
-            contentScale = ContentScale.Fit,
-            modifier = Modifier.fillMaxSize()
-        )
+        if (isVideo) {
+            AndroidView(
+                factory = { ctx ->
+                    VideoView(ctx).apply {
+                        val controller = MediaController(ctx)
+                        controller.setAnchorView(this)
+                        setMediaController(controller)
+                        setVideoURI(mediaUri)
+                        setOnPreparedListener { mp ->
+                            mp.isLooping = true
+                            start()
+                        }
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .align(Alignment.Center)
+            )
+        } else {
+            AsyncImage(
+                model = mediaUri,
+                contentDescription = "Captured Photo",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
 
         Row(
             modifier = Modifier
@@ -58,7 +82,7 @@ fun QuickPreviewScreen(
                 )
             }
             Text(
-                text = "Captured Photo",
+                text = if (isVideo) "Recorded Video" else "Captured Photo",
                 color = Color.White,
                 style = MaterialTheme.typography.titleMedium
             )
