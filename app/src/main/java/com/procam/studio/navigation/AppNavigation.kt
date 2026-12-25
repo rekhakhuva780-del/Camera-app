@@ -9,18 +9,21 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.procam.studio.camera.CameraViewModel
+import com.procam.studio.gallery.GalleryViewModel
 import com.procam.studio.permissions.CameraPermissionGate
 import com.procam.studio.ui.camera.CameraScreen
 import com.procam.studio.ui.editor.PhotoEditorScreen
-import com.procam.studio.ui.preview.QuickPreviewScreen
+import com.procam.studio.ui.gallery.GalleryScreen
+import com.procam.studio.ui.gallery.MediaViewerScreen
 
 object Routes {
     const val CAMERA = "camera"
-    const val PREVIEW = "preview/{uri}/{isVideo}"
+    const val GALLERY = "gallery"
+    const val VIEWER = "viewer/{uri}/{isVideo}"
     const val EDITOR = "editor/{uri}"
 
-    fun preview(uri: Uri, isVideo: Boolean): String =
-        "preview/${Uri.encode(uri.toString())}/$isVideo"
+    fun viewer(uri: Uri, isVideo: Boolean): String =
+        "viewer/${Uri.encode(uri.toString())}/$isVideo"
 
     fun editor(uri: Uri): String =
         "editor/${Uri.encode(uri.toString())}"
@@ -30,6 +33,7 @@ object Routes {
 fun AppNavigation() {
     val navController = rememberNavController()
     val cameraViewModel: CameraViewModel = viewModel()
+    val galleryViewModel: GalleryViewModel = viewModel()
 
     NavHost(
         navController = navController,
@@ -39,15 +43,25 @@ fun AppNavigation() {
             CameraPermissionGate {
                 CameraScreen(
                     viewModel = cameraViewModel,
-                    onOpenQuickPreview = { uri, isVideo ->
-                        navController.navigate(Routes.preview(uri, isVideo))
+                    onOpenGallery = {
+                        navController.navigate(Routes.GALLERY)
                     }
                 )
             }
         }
 
+        composable(Routes.GALLERY) {
+            GalleryScreen(
+                viewModel = galleryViewModel,
+                onBack = { navController.popBackStack() },
+                onOpenMedia = { item ->
+                    navController.navigate(Routes.viewer(item.uri, item.isVideo))
+                }
+            )
+        }
+
         composable(
-            route = Routes.PREVIEW,
+            route = Routes.VIEWER,
             arguments = listOf(
                 navArgument("uri") { type = NavType.StringType },
                 navArgument("isVideo") { type = NavType.BoolType }
@@ -57,9 +71,10 @@ fun AppNavigation() {
             val isVideo = backStackEntry.arguments?.getBoolean("isVideo") ?: false
             val mediaUri = encodedUri?.let { Uri.parse(Uri.decode(it)) }
             if (mediaUri != null) {
-                QuickPreviewScreen(
+                MediaViewerScreen(
                     mediaUri = mediaUri,
-                    isVideo = isVideo,
+                    isVideoFallback = isVideo,
+                    galleryViewModel = galleryViewModel,
                     onBack = { navController.popBackStack() },
                     onEditPhoto = { uri ->
                         navController.navigate(Routes.editor(uri))
@@ -81,8 +96,9 @@ fun AppNavigation() {
                     photoUri = photoUri,
                     onBack = { navController.popBackStack() },
                     onSaved = { savedUri ->
-                        navController.navigate(Routes.preview(savedUri, false)) {
-                            popUpTo(Routes.CAMERA)
+                        galleryViewModel.refresh()
+                        navController.navigate(Routes.viewer(savedUri, false)) {
+                            popUpTo(Routes.GALLERY)
                         }
                     }
                 )
