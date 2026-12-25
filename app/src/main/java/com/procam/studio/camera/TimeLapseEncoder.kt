@@ -35,8 +35,8 @@ object TimeLapseEncoder {
         firstBitmap.recycle()
 
         val tempMp4 = File(context.cacheDir, "timelapse_${System.currentTimeMillis()}.mp4")
-        var codec: MediaCodec? = null
-        var muxer: MediaMuxer? = null
+        var codecRef: MediaCodec? = null
+        var muxerRef: MediaMuxer? = null
         var muxerStarted = false
 
         try {
@@ -47,12 +47,14 @@ object TimeLapseEncoder {
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
             }
 
-            codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-            codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            val inputSurface = codec.createInputSurface()
-            codec.start()
+            val activeCodec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            codecRef = activeCodec
+            activeCodec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            val inputSurface = activeCodec.createInputSurface()
+            activeCodec.start()
 
-            muxer = MediaMuxer(tempMp4.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            val activeMuxer = MediaMuxer(tempMp4.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            muxerRef = activeMuxer
             val bufferInfo = MediaCodec.BufferInfo()
             var trackIndex = -1
             var muxedFrameIndex = 0L
@@ -60,33 +62,33 @@ object TimeLapseEncoder {
 
             fun drainEncoder(endOfStream: Boolean) {
                 if (endOfStream) {
-                    codec.signalEndOfInputStream()
+                    activeCodec.signalEndOfInputStream()
                 }
                 while (true) {
-                    val outIndex = codec.dequeueOutputBuffer(bufferInfo, 10_000L)
+                    val outIndex = activeCodec.dequeueOutputBuffer(bufferInfo, 10_000L)
                     when {
                         outIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> {
                             if (!endOfStream) break
                         }
                         outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                             if (!muxerStarted) {
-                                trackIndex = muxer.addTrack(codec.outputFormat)
-                                muxer.start()
+                                trackIndex = activeMuxer.addTrack(activeCodec.outputFormat)
+                                activeMuxer.start()
                                 muxerStarted = true
                             }
                         }
                         outIndex >= 0 -> {
-                            val encodedData = codec.getOutputBuffer(outIndex)
+                            val encodedData = activeCodec.getOutputBuffer(outIndex)
                             if (encodedData != null && bufferInfo.size > 0 && muxerStarted) {
                                 if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
                                     encodedData.position(bufferInfo.offset)
                                     encodedData.limit(bufferInfo.offset + bufferInfo.size)
                                     bufferInfo.presentationTimeUs = muxedFrameIndex * frameDurationUs
-                                    muxer.writeSampleData(trackIndex, encodedData, bufferInfo)
+                                    activeMuxer.writeSampleData(trackIndex, encodedData, bufferInfo)
                                     muxedFrameIndex++
                                 }
                             }
-                            codec.releaseOutputBuffer(outIndex, false)
+                            activeCodec.releaseOutputBuffer(outIndex, false)
                             if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
                                 break
                             }
@@ -112,23 +114,23 @@ object TimeLapseEncoder {
             drainEncoder(endOfStream = true)
             inputSurface.release()
 
-            codec.stop()
-            codec.release()
-            codec = null
+            activeCodec.stop()
+            activeCodec.release()
+            codecRef = null
 
             if (muxerStarted) {
-                muxer.stop()
+                activeMuxer.stop()
             }
-            muxer.release()
-            muxer = null
+            activeMuxer.release()
+            muxerRef = null
 
             if (!tempMp4.exists() || tempMp4.length() == 0L) return null
             return copyMp4ToMediaStore(context, tempMp4)
         } catch (_: Exception) {
             return null
         } finally {
-            try { codec?.release() } catch (_: Exception) {}
-            try { muxer?.release() } catch (_: Exception) {}
+            try { codecRef?.release() } catch (_: Exception) {}
+            try { muxerRef?.release() } catch (_: Exception) {}
             if (tempMp4.exists()) tempMp4.delete()
         }
     }
