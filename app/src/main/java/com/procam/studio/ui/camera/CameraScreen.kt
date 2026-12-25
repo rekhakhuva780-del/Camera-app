@@ -15,6 +15,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,11 +30,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BurstMode
 import androidx.compose.material.icons.rounded.Cameraswitch
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FlashAuto
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
@@ -49,9 +53,12 @@ import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VideoStable
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -119,16 +126,22 @@ fun CameraScreen(
         viewModel.toggleVideoRecording()
     }
 
+    val isVideoFamily = uiState.captureMode == CaptureMode.VIDEO || uiState.captureMode == CaptureMode.SLOW_MO
+    val isBusySession = uiState.recordingState != RecordingState.IDLE ||
+        uiState.isTimeLapseRunning ||
+        uiState.isPanoramaCapturing
+
     LaunchedEffect(
         lifecycleOwner,
         uiState.captureMode,
         uiState.cameraLens,
+        uiState.isHdrEnabled,
         uiState.aspectRatio,
         uiState.videoQuality,
         uiState.videoFps,
         uiState.isStabilizationEnabled
     ) {
-        if (uiState.recordingState == RecordingState.IDLE) {
+        if (!isBusySession) {
             viewModel.bindCamera(lifecycleOwner, previewView)
         }
     }
@@ -157,7 +170,7 @@ fun CameraScreen(
 
     val isRecordingActive = uiState.recordingState != RecordingState.IDLE
 
-    val viewfinderModifier = if (uiState.captureMode == CaptureMode.VIDEO || uiState.aspectRatio == AspectRatioOption.FULL) {
+    val viewfinderModifier = if (isVideoFamily || uiState.aspectRatio == AspectRatioOption.FULL || uiState.captureMode == CaptureMode.PANORAMA) {
         Modifier.fillMaxSize()
     } else {
         val ratio = when (uiState.aspectRatio) {
@@ -206,6 +219,19 @@ fun CameraScreen(
                 LevelIndicatorOverlay(rollDegrees = rollDegrees)
             }
 
+            // Panorama Horizontal Guide Line
+            if (uiState.captureMode == CaptureMode.PANORAMA) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val cy = size.height / 2f
+                    drawLine(
+                        color = ProAmber.copy(alpha = 0.75f),
+                        start = Offset(0f, cy),
+                        end = Offset(size.width, cy),
+                        strokeWidth = 2.dp.toPx()
+                    )
+                }
+            }
+
             focusPoint?.let { point ->
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     drawCircle(
@@ -219,6 +245,26 @@ fun CameraScreen(
         }
 
         TimerCountdownOverlay(secondsRemaining = uiState.countdownSeconds)
+
+        // Encoding / Stitching Progress Overlay
+        if (uiState.isEncodingTimeLapse || uiState.isStitchingPanorama) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.65f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    CircularProgressIndicator(color = ProAmber)
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = if (uiState.isEncodingTimeLapse) "Creating Time Lapse MP4..." else "Stitching Panorama...",
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
 
         AnimatedVisibility(
             visible = showShutterFlash,
@@ -243,56 +289,100 @@ fun CameraScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            if (isRecordingActive) {
-                RecordingTimerBadge(
-                    durationSec = uiState.recordingDurationSec,
-                    isPaused = uiState.recordingState == RecordingState.PAUSED
-                )
-            } else {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    IconButton(onClick = { viewModel.cycleGridMode() }) {
-                        Icon(
-                            imageVector = if (uiState.gridMode == GridMode.OFF) {
-                                Icons.Rounded.GridOff
-                            } else {
-                                Icons.Rounded.GridOn
-                            },
-                            contentDescription = "Grid ${uiState.gridMode.label}",
-                            tint = if (uiState.gridMode != GridMode.OFF) ProAmber else Color.White
+            when {
+                isRecordingActive -> {
+                    RecordingTimerBadge(
+                        durationSec = uiState.recordingDurationSec,
+                        isPaused = uiState.recordingState == RecordingState.PAUSED
+                    )
+                }
+                uiState.isTimeLapseRunning -> {
+                    Surface(
+                        color = ProRed,
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Text(
+                            text = "TLAPSE • ${uiState.timeLapseFramesCaptured} frames",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                         )
                     }
-
-                    IconButton(onClick = { viewModel.toggleLevelIndicator() }) {
-                        Icon(
-                            imageVector = Icons.Rounded.Straighten,
-                            contentDescription = "Level Indicator",
-                            tint = if (uiState.isLevelEnabled) ProAmber else Color.White
+                }
+                uiState.isPanoramaCapturing -> {
+                    Surface(
+                        color = ProAmber,
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Text(
+                            text = "PANO • ${uiState.panoramaFrameCount} / 6 frames",
+                            color = CameraBlack,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                         )
                     }
-
-                    if (uiState.captureMode != CaptureMode.VIDEO) {
-                        IconButton(onClick = { viewModel.cycleTimer() }) {
+                }
+                else -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        IconButton(onClick = { viewModel.cycleGridMode() }) {
                             Icon(
-                                imageVector = Icons.Rounded.Timer,
-                                contentDescription = "Timer ${uiState.timerOption.label}",
-                                tint = if (uiState.timerOption != TimerOption.OFF) ProAmber else Color.White
+                                imageVector = if (uiState.gridMode == GridMode.OFF) Icons.Rounded.GridOff else Icons.Rounded.GridOn,
+                                contentDescription = "Grid",
+                                tint = if (uiState.gridMode != GridMode.OFF) ProAmber else Color.White
                             )
                         }
 
-                        TopControlPill(
-                            text = uiState.aspectRatio.label,
-                            isActive = uiState.aspectRatio != AspectRatioOption.RATIO_4_3,
-                            onClick = { viewModel.cycleAspectRatio() }
-                        )
-
-                        IconButton(onClick = { viewModel.toggleBurstMode() }) {
+                        IconButton(onClick = { viewModel.toggleLevelIndicator() }) {
                             Icon(
-                                imageVector = Icons.Rounded.BurstMode,
-                                contentDescription = "Burst Capture",
-                                tint = if (uiState.isBurstModeEnabled) ProAmber else Color.White
+                                imageVector = Icons.Rounded.Straighten,
+                                contentDescription = "Level Indicator",
+                                tint = if (uiState.isLevelEnabled) ProAmber else Color.White
+                            )
+                        }
+
+                        if (!isVideoFamily && uiState.captureMode != CaptureMode.TIME_LAPSE && uiState.captureMode != CaptureMode.PANORAMA) {
+                            IconButton(onClick = { viewModel.cycleTimer() }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Timer,
+                                    contentDescription = "Timer",
+                                    tint = if (uiState.timerOption != TimerOption.OFF) ProAmber else Color.White
+                                )
+                            }
+
+                            TopControlPill(
+                                text = uiState.aspectRatio.label,
+                                isActive = uiState.aspectRatio != AspectRatioOption.RATIO_4_3,
+                                onClick = { viewModel.cycleAspectRatio() }
+                            )
+                        }
+
+                        if (uiState.captureMode == CaptureMode.PHOTO) {
+                            IconButton(onClick = { viewModel.toggleBurstMode() }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.BurstMode,
+                                    contentDescription = "Burst Capture",
+                                    tint = if (uiState.isBurstModeEnabled) ProAmber else Color.White
+                                )
+                            }
+                            if (uiState.capabilities.isHdrSupported) {
+                                TopControlPill(
+                                    text = "HDR",
+                                    isActive = uiState.isHdrEnabled,
+                                    onClick = { viewModel.toggleHdr() }
+                                )
+                            }
+                        }
+
+                        if (uiState.captureMode == CaptureMode.TIME_LAPSE) {
+                            TopControlPill(
+                                text = "Interval: ${uiState.timeLapseInterval.label}",
+                                isActive = true,
+                                onClick = { viewModel.cycleTimeLapseInterval() }
                             )
                         }
                     }
@@ -339,8 +429,26 @@ fun CameraScreen(
                     }
                 }
 
+                if (uiState.captureMode == CaptureMode.SLOW_MO && !isRecordingActive) {
+                    TopControlPill(
+                        text = "${uiState.capabilities.maxSupportedFps}fps",
+                        isActive = true,
+                        onClick = {}
+                    )
+                }
+
+                // Flash or Torch
                 if (uiState.capabilities.hasFlash) {
-                    if (uiState.captureMode != CaptureMode.VIDEO) {
+                    val useTorchControl = isVideoFamily || uiState.captureMode == CaptureMode.MACRO
+                    if (useTorchControl) {
+                        IconButton(onClick = { viewModel.toggleTorch() }) {
+                            Icon(
+                                imageVector = if (uiState.isTorchEnabled) Icons.Rounded.FlashlightOn else Icons.Rounded.FlashlightOff,
+                                contentDescription = "Torch",
+                                tint = if (uiState.isTorchEnabled) ProAmber else Color.White
+                            )
+                        }
+                    } else if (uiState.captureMode != CaptureMode.PANORAMA) {
                         IconButton(onClick = { viewModel.cycleFlashMode() }) {
                             val icon = when (uiState.flashOption) {
                                 FlashOption.AUTO -> Icons.Rounded.FlashAuto
@@ -349,20 +457,8 @@ fun CameraScreen(
                             }
                             Icon(
                                 imageVector = icon,
-                                contentDescription = "Flash ${uiState.flashOption.label}",
+                                contentDescription = "Flash",
                                 tint = if (uiState.flashOption == FlashOption.ON) ProAmber else Color.White
-                            )
-                        }
-                    } else {
-                        IconButton(onClick = { viewModel.toggleTorch() }) {
-                            Icon(
-                                imageVector = if (uiState.isTorchEnabled) {
-                                    Icons.Rounded.FlashlightOn
-                                } else {
-                                    Icons.Rounded.FlashlightOff
-                                },
-                                contentDescription = "Torch",
-                                tint = if (uiState.isTorchEnabled) ProAmber else Color.White
                             )
                         }
                     }
@@ -394,7 +490,7 @@ fun CameraScreen(
             }
         }
 
-        // Bottom Controls
+        // Bottom Controls Stack
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -403,6 +499,7 @@ fun CameraScreen(
                 .navigationBarsPadding(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            // PRO Mode Expandable Panel
             AnimatedVisibility(
                 visible = uiState.captureMode == CaptureMode.PRO && uiState.isProPanelExpanded
             ) {
@@ -421,9 +518,39 @@ fun CameraScreen(
                 )
             }
 
+            // MACRO Mode Close-Up Focus Fine-Tuner
+            AnimatedVisibility(visible = uiState.captureMode == CaptureMode.MACRO) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "MACRO FOCUS",
+                        color = ProAmber,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Slider(
+                        value = uiState.macroFocusFraction,
+                        onValueChange = { viewModel.setMacroFocusFraction(it) },
+                        valueRange = 0.4f..1f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = ProAmber,
+                            activeTrackColor = ProAmber,
+                            inactiveTrackColor = Color.White.copy(alpha = 0.28f)
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
             Spacer(modifier = Modifier.height(10.dp))
 
-            if (uiState.capabilities.isZoomSupported) {
+            if (uiState.capabilities.isZoomSupported && !uiState.isPanoramaCapturing) {
                 ZoomSelectorRow(
                     currentZoom = uiState.currentZoomRatio,
                     minZoom = uiState.capabilities.minZoomRatio,
@@ -433,38 +560,51 @@ fun CameraScreen(
                 Spacer(modifier = Modifier.height(10.dp))
             }
 
-            if (!isRecordingActive) {
+            // Scrollable Hardware-Aware Mode Selector
+            if (!isBusySession) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    CaptureMode.entries.forEach { mode ->
+                    uiState.capabilities.availableModes.forEach { mode ->
                         val isSelected = uiState.captureMode == mode
                         Text(
                             text = mode.label,
                             color = if (isSelected) ProAmber else Color.White.copy(alpha = 0.7f),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            letterSpacing = 1.5.sp,
+                            letterSpacing = 1.2.sp,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable { viewModel.selectCaptureMode(mode) }
-                                .padding(horizontal = 12.dp, vertical = 4.dp)
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
                 }
             } else {
+                val activeLabel = when {
+                    uiState.recordingState == RecordingState.PAUSED -> "PAUSED"
+                    isRecordingActive -> "RECORDING"
+                    uiState.isTimeLapseRunning -> "TIME LAPSE ACTIVE"
+                    uiState.isPanoramaCapturing -> "PAN RIGHT & TAP SHUTTER"
+                    else -> ""
+                }
                 Text(
-                    text = if (uiState.recordingState == RecordingState.PAUSED) "PAUSED" else "RECORDING",
-                    color = ProRed,
+                    text = activeLabel,
+                    color = if (uiState.isPanoramaCapturing) ProAmber else ProRed,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.5.sp
+                    letterSpacing = 1.4.sp
                 )
             }
 
             Spacer(modifier = Modifier.height(14.dp))
 
+            // Main Action Row
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -473,70 +613,90 @@ fun CameraScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                // Left Control: Pause/Resume OR Built-in Gallery Thumbnail
-                if (isRecordingActive) {
-                    Box(
-                        modifier = Modifier
-                            .size(54.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.16f))
-                            .border(1.5.dp, Color.White, CircleShape)
-                            .clickable { viewModel.togglePauseResumeRecording() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (uiState.recordingState == RecordingState.PAUSED) {
-                                Icons.Rounded.PlayArrow
-                            } else {
-                                Icons.Rounded.Pause
-                            },
-                            contentDescription = "Pause or Resume Recording",
-                            tint = Color.White,
-                            modifier = Modifier.size(28.dp)
-                        )
+                // Left Control: Pause/Resume (Video), Cancel (Pano), or Gallery Thumbnail
+                when {
+                    isRecordingActive -> {
+                        Box(
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.16f))
+                                .border(1.5.dp, Color.White, CircleShape)
+                                .clickable { viewModel.togglePauseResumeRecording() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (uiState.recordingState == RecordingState.PAUSED) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                                contentDescription = "Pause or Resume",
+                                tint = Color.White,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
                     }
-                } else {
-                    val lastMedia = uiState.lastCapturedMedia
-                    Box(
-                        modifier = Modifier
-                            .size(54.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.12f))
-                            .border(1.5.dp, Color.White.copy(alpha = 0.6f), CircleShape)
-                            .clickable { onOpenGallery() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (lastMedia != null) {
-                            if (lastMedia.isVideo) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Videocam,
-                                    contentDescription = "Open Gallery",
-                                    tint = ProAmber,
-                                    modifier = Modifier.size(28.dp)
-                                )
+                    uiState.isPanoramaCapturing -> {
+                        Box(
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(CircleShape)
+                                .background(ProRed.copy(alpha = 0.22f))
+                                .border(1.5.dp, ProRed, CircleShape)
+                                .clickable { viewModel.cancelPanorama() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Cancel Panorama",
+                                tint = Color.White,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                    }
+                    else -> {
+                        val lastMedia = uiState.lastCapturedMedia
+                        Box(
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.12f))
+                                .border(1.5.dp, Color.White.copy(alpha = 0.6f), CircleShape)
+                                .clickable(enabled = !uiState.isTimeLapseRunning) { onOpenGallery() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (lastMedia != null) {
+                                if (lastMedia.isVideo) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Videocam,
+                                        contentDescription = "Open Gallery",
+                                        tint = ProAmber,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                } else {
+                                    AsyncImage(
+                                        model = lastMedia.uri,
+                                        contentDescription = "Open Gallery",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
                             } else {
-                                AsyncImage(
-                                    model = lastMedia.uri,
+                                Icon(
+                                    imageVector = Icons.Rounded.PhotoLibrary,
                                     contentDescription = "Open Gallery",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
+                                    tint = Color.White.copy(alpha = 0.85f)
                                 )
                             }
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.PhotoLibrary,
-                                contentDescription = "Open Gallery",
-                                tint = Color.White.copy(alpha = 0.85f)
-                            )
                         }
                     }
                 }
 
-                // Center Shutter / Record Button
+                // Center Shutter / Record / TimeLapse / Panorama Button
                 val shutterScale by animateFloatAsState(
                     targetValue = if (uiState.isCapturing) 0.88f else 1f,
                     label = "shutter_scale"
                 )
+                val isRedButton = isVideoFamily || uiState.captureMode == CaptureMode.TIME_LAPSE
+                val isStopSquare = isRecordingActive || uiState.isTimeLapseRunning
+
                 Box(
                     modifier = Modifier
                         .size(78.dp)
@@ -544,32 +704,41 @@ fun CameraScreen(
                         .clip(CircleShape)
                         .border(
                             width = 4.dp,
-                            color = if (uiState.captureMode == CaptureMode.PRO) ProAmber else Color.White,
+                            color = if (uiState.captureMode == CaptureMode.PRO || uiState.captureMode == CaptureMode.PANORAMA) ProAmber else Color.White,
                             shape = CircleShape
                         )
                         .padding(6.dp)
-                        .clickable(enabled = uiState.isCameraReady && !uiState.isCapturing && !uiState.isBurstCapturing) {
-                            if (uiState.captureMode != CaptureMode.VIDEO) {
-                                viewModel.triggerStillCapture()
-                            } else {
-                                if (uiState.recordingState == RecordingState.IDLE) {
-                                    val hasAudio = ContextCompat.checkSelfPermission(
-                                        context,
-                                        Manifest.permission.RECORD_AUDIO
-                                    ) == PackageManager.PERMISSION_GRANTED
-                                    if (hasAudio) {
-                                        viewModel.toggleVideoRecording()
+                        .clickable(
+                            enabled = uiState.isCameraReady &&
+                                !uiState.isCapturing &&
+                                !uiState.isBurstCapturing &&
+                                !uiState.isEncodingTimeLapse &&
+                                !uiState.isStitchingPanorama
+                        ) {
+                            when (uiState.captureMode) {
+                                CaptureMode.VIDEO, CaptureMode.SLOW_MO -> {
+                                    if (uiState.recordingState == RecordingState.IDLE) {
+                                        val hasAudio = ContextCompat.checkSelfPermission(
+                                            context,
+                                            Manifest.permission.RECORD_AUDIO
+                                        ) == PackageManager.PERMISSION_GRANTED
+                                        if (hasAudio) {
+                                            viewModel.toggleVideoRecording()
+                                        } else {
+                                            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        }
                                     } else {
-                                        audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        viewModel.toggleVideoRecording()
                                     }
-                                } else {
-                                    viewModel.toggleVideoRecording()
                                 }
+                                CaptureMode.TIME_LAPSE -> viewModel.toggleTimeLapse()
+                                CaptureMode.PANORAMA -> viewModel.capturePanoramaFrame()
+                                else -> viewModel.triggerStillCapture()
                             }
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    if (uiState.captureMode != CaptureMode.VIDEO) {
+                    if (!isRedButton) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -579,34 +748,54 @@ fun CameraScreen(
                     } else {
                         Box(
                             modifier = Modifier
-                                .size(if (isRecordingActive) 30.dp else 62.dp)
-                                .clip(if (isRecordingActive) RoundedCornerShape(6.dp) else CircleShape)
+                                .size(if (isStopSquare) 30.dp else 62.dp)
+                                .clip(if (isStopSquare) RoundedCornerShape(6.dp) else CircleShape)
                                 .background(if (uiState.isCameraReady) ProRed else Color.Gray)
                         )
                     }
                 }
 
-                // Right Control: Switch Camera
+                // Right Control: Finish Panorama (✓) OR Switch Camera
                 val canSwitchLens = uiState.capabilities.hasBackCamera && uiState.capabilities.hasFrontCamera
-                if (canSwitchLens && !isRecordingActive) {
-                    Box(
-                        modifier = Modifier
-                            .size(54.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.14f))
-                            .border(1.dp, Color.White.copy(alpha = 0.4f), CircleShape)
-                            .clickable { viewModel.switchCamera() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Cameraswitch,
-                            contentDescription = "Switch Camera",
-                            tint = Color.White,
-                            modifier = Modifier.size(26.dp)
-                        )
+                when {
+                    uiState.isPanoramaCapturing && uiState.panoramaFrameCount >= 2 -> {
+                        Box(
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(CircleShape)
+                                .background(ProAmber)
+                                .clickable { viewModel.finishPanorama() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "Finish Panorama",
+                                tint = CameraBlack,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
                     }
-                } else {
-                    Spacer(modifier = Modifier.size(54.dp))
+                    canSwitchLens && !isBusySession -> {
+                        Box(
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.14f))
+                                .border(1.dp, Color.White.copy(alpha = 0.4f), CircleShape)
+                                .clickable { viewModel.switchCamera() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Cameraswitch,
+                                contentDescription = "Switch Camera",
+                                tint = Color.White,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                    }
+                    else -> {
+                        Spacer(modifier = Modifier.size(54.dp))
+                    }
                 }
             }
         }
