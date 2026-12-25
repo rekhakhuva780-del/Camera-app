@@ -4,6 +4,7 @@ import android.net.Uri
 import android.widget.MediaController
 import android.widget.VideoView
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -26,12 +28,14 @@ import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
 import com.procam.studio.ui.theme.CameraBlack
 import com.procam.studio.ui.theme.OverlayScrim
+import com.procam.studio.ui.theme.ProAmber
 
 @Composable
 fun QuickPreviewScreen(
     mediaUri: Uri,
     isVideo: Boolean,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onEditPhoto: (Uri) -> Unit
 ) {
     Box(
         modifier = Modifier
@@ -72,20 +76,33 @@ fun QuickPreviewScreen(
                 .background(OverlayScrim)
                 .statusBarsPadding()
                 .padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            IconButton(onClick = onBack) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Back to Camera",
-                    tint = Color.White
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back to Camera",
+                        tint = Color.White
+                    )
+                }
+                Text(
+                    text = if (isVideo) "Recorded Video" else "Captured Photo",
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleMedium
                 )
             }
-            Text(
-                text = if (isVideo) "Recorded Video" else "Captured Photo",
-                color = Color.White,
-                style = MaterialTheme.typography.titleMedium
-            )
+
+            if (!isVideo) {
+                IconButton(onClick = { onEditPhoto(mediaUri) }) {
+                    Icon(
+                        imageVector = Icons.Rounded.Edit,
+                        contentDescription = "Edit Photo",
+                        tint = ProAmber
+                    )
+                }
+            }
         }
     }
 }
