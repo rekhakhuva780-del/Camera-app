@@ -11,10 +11,14 @@ import androidx.navigation.navArgument
 import com.procam.studio.camera.CameraViewModel
 import com.procam.studio.gallery.GalleryViewModel
 import com.procam.studio.permissions.CameraPermissionGate
+import com.procam.studio.scanner.ScannerViewModel
 import com.procam.studio.ui.camera.CameraScreen
 import com.procam.studio.ui.editor.PhotoEditorScreen
 import com.procam.studio.ui.gallery.GalleryScreen
 import com.procam.studio.ui.gallery.MediaViewerScreen
+import com.procam.studio.ui.scanner.DocumentEditorScreen
+import com.procam.studio.ui.scanner.DocumentLibraryScreen
+import com.procam.studio.ui.scanner.DocumentScannerCameraScreen
 import com.procam.studio.ui.settings.SettingsScreen
 
 object Routes {
@@ -23,6 +27,9 @@ object Routes {
     const val SETTINGS = "settings"
     const val VIEWER = "viewer/{uri}/{isVideo}"
     const val EDITOR = "editor/{uri}"
+    const val SCANNER_CAMERA = "scanner_camera"
+    const val DOC_EDITOR = "doc_editor"
+    const val DOC_LIBRARY = "doc_library"
 
     fun viewer(uri: Uri, isVideo: Boolean): String =
         "viewer/${Uri.encode(uri.toString())}/$isVideo"
@@ -36,6 +43,7 @@ fun AppNavigation() {
     val navController = rememberNavController()
     val cameraViewModel: CameraViewModel = viewModel()
     val galleryViewModel: GalleryViewModel = viewModel()
+    val scannerViewModel: ScannerViewModel = viewModel()
 
     NavHost(
         navController = navController,
@@ -45,20 +53,18 @@ fun AppNavigation() {
             CameraPermissionGate {
                 CameraScreen(
                     viewModel = cameraViewModel,
-                    onOpenGallery = {
-                        navController.navigate(Routes.GALLERY)
-                    },
-                    onOpenSettings = {
-                        navController.navigate(Routes.SETTINGS)
+                    onOpenGallery = { navController.navigate(Routes.GALLERY) },
+                    onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                    onOpenDocScanner = {
+                        scannerViewModel.startNewDocumentSession()
+                        navController.navigate(Routes.SCANNER_CAMERA)
                     }
                 )
             }
         }
 
         composable(Routes.SETTINGS) {
-            SettingsScreen(
-                onBack = { navController.popBackStack() }
-            )
+            SettingsScreen(onBack = { navController.popBackStack() })
         }
 
         composable(Routes.GALLERY) {
@@ -87,18 +93,14 @@ fun AppNavigation() {
                     isVideoFallback = isVideo,
                     galleryViewModel = galleryViewModel,
                     onBack = { navController.popBackStack() },
-                    onEditPhoto = { uri ->
-                        navController.navigate(Routes.editor(uri))
-                    }
+                    onEditPhoto = { uri -> navController.navigate(Routes.editor(uri)) }
                 )
             }
         }
 
         composable(
             route = Routes.EDITOR,
-            arguments = listOf(
-                navArgument("uri") { type = NavType.StringType }
-            )
+            arguments = listOf(navArgument("uri") { type = NavType.StringType })
         ) { backStackEntry ->
             val encodedUri = backStackEntry.arguments?.getString("uri")
             val photoUri = encodedUri?.let { Uri.parse(Uri.decode(it)) }
@@ -114,6 +116,54 @@ fun AppNavigation() {
                     }
                 )
             }
+        }
+
+        // Dedicated Document Scanner Flow
+        composable(Routes.SCANNER_CAMERA) {
+            CameraPermissionGate {
+                DocumentScannerCameraScreen(
+                    scannerViewModel = scannerViewModel,
+                    onBack = { navController.popBackStack() },
+                    onOpenEditor = { navController.navigate(Routes.DOC_EDITOR) },
+                    onOpenLibrary = { navController.navigate(Routes.DOC_LIBRARY) }
+                )
+            }
+        }
+
+        composable(Routes.DOC_EDITOR) {
+            DocumentEditorScreen(
+                scannerViewModel = scannerViewModel,
+                onBackToLibrary = {
+                    navController.navigate(Routes.DOC_LIBRARY) {
+                        popUpTo(Routes.CAMERA)
+                    }
+                },
+                onAddPageViaCamera = {
+                    navController.navigate(Routes.SCANNER_CAMERA)
+                },
+                onRetakePageViaCamera = { pageId ->
+                    scannerViewModel.prepareRetakePage(pageId)
+                    navController.navigate(Routes.SCANNER_CAMERA)
+                }
+            )
+        }
+
+        composable(Routes.DOC_LIBRARY) {
+            DocumentLibraryScreen(
+                scannerViewModel = scannerViewModel,
+                onBack = {
+                    navController.popBackStack(Routes.CAMERA, inclusive = false)
+                },
+                onNewScan = {
+                    navController.navigate(Routes.SCANNER_CAMERA)
+                },
+                onOpenDocument = {
+                    navController.navigate(Routes.DOC_EDITOR)
+                },
+                onAddPageToDocument = {
+                    navController.navigate(Routes.SCANNER_CAMERA)
+                }
+            )
         }
     }
 }
