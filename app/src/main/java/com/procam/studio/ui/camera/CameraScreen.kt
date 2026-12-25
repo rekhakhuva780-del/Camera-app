@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,15 +33,21 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BurstMode
 import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.FlashAuto
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.FlashlightOff
 import androidx.compose.material.icons.rounded.FlashlightOn
+import androidx.compose.material.icons.rounded.GridOff
+import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Straighten
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VideoStable
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Icon
@@ -72,14 +79,18 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
+import com.procam.studio.camera.AspectRatioOption
 import com.procam.studio.camera.CameraViewModel
 import com.procam.studio.camera.CaptureMode
 import com.procam.studio.camera.FlashOption
+import com.procam.studio.camera.GridMode
 import com.procam.studio.camera.RecordingState
+import com.procam.studio.camera.TimerOption
 import com.procam.studio.ui.theme.CameraBlack
 import com.procam.studio.ui.theme.OverlayScrim
 import com.procam.studio.ui.theme.ProAmber
 import com.procam.studio.ui.theme.ProRed
+import com.procam.studio.util.rememberDeviceRollDegrees
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -91,6 +102,7 @@ fun CameraScreen(
     val uiState by viewModel.uiState.collectAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
+    val rollDegrees by rememberDeviceRollDegrees(enabled = uiState.isLevelEnabled)
 
     val previewView = remember {
         PreviewView(context).apply {
@@ -105,15 +117,14 @@ fun CameraScreen(
     val audioPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { _ ->
-        // Proceed with video recording whether granted or denied (graceful fallback without audio)
         viewModel.toggleVideoRecording()
     }
 
-    // Rebind camera cleanly whenever mode, lens, or video config changes (only when not recording)
     LaunchedEffect(
         lifecycleOwner,
         uiState.captureMode,
         uiState.cameraLens,
+        uiState.aspectRatio,
         uiState.videoQuality,
         uiState.videoFps,
         uiState.isStabilizationEnabled
@@ -140,49 +151,78 @@ fun CameraScreen(
     LaunchedEffect(uiState.isCapturing) {
         if (uiState.isCapturing) {
             showShutterFlash = true
-            delay(110)
+            delay(100)
             showShutterFlash = false
         }
     }
 
     val isRecordingActive = uiState.recordingState != RecordingState.IDLE
 
+    // Viewfinder framing based on selected aspect ratio (in Video mode always Full)
+    val viewfinderModifier = if (uiState.captureMode == CaptureMode.VIDEO || uiState.aspectRatio == AspectRatioOption.FULL) {
+        Modifier.fillMaxSize()
+    } else {
+        val ratio = when (uiState.aspectRatio) {
+            AspectRatioOption.RATIO_4_3 -> 3f / 4f
+            AspectRatioOption.RATIO_16_9 -> 9f / 16f
+            AspectRatioOption.RATIO_1_1 -> 1f
+            AspectRatioOption.FULL -> 9f / 16f
+        }
+        Modifier
+            .fillMaxWidth()
+            .aspectRatio(ratio)
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(CameraBlack)
     ) {
-        // Live CameraX Viewfinder with Tap-to-Focus & Pinch-to-Zoom
-        AndroidView(
-            factory = { previewView },
-            modifier = Modifier
-                .fillMaxSize()
-                .pointerInput(Unit) {
-                    detectTransformGestures { _, _, zoom, _ ->
-                        if (zoom != 1f) {
-                            viewModel.applyPinchZoom(zoom)
+        // Framed Camera Viewfinder + Grid & Level Overlays
+        Box(
+            modifier = viewfinderModifier
+                .align(Alignment.Center)
+                .clip(RoundedCornerShape(0.dp))
+        ) {
+            AndroidView(
+                factory = { previewView },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, _, zoom, _ ->
+                            if (zoom != 1f) {
+                                viewModel.applyPinchZoom(zoom)
+                            }
                         }
                     }
-                }
-                .pointerInput(Unit) {
-                    detectTapGestures { offset ->
-                        focusPoint = offset
-                        viewModel.tapToFocus(previewView, offset.x, offset.y)
+                    .pointerInput(Unit) {
+                        detectTapGestures { offset ->
+                            focusPoint = offset
+                            viewModel.tapToFocus(previewView, offset.x, offset.y)
+                        }
                     }
-                }
-        )
+            )
 
-        // Focus Reticle Overlay
-        focusPoint?.let { point ->
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                drawCircle(
-                    color = ProAmber,
-                    radius = 44.dp.toPx(),
-                    center = point,
-                    style = Stroke(width = 2.dp.toPx())
-                )
+            GridOverlay(gridMode = uiState.gridMode)
+
+            if (uiState.isLevelEnabled) {
+                LevelIndicatorOverlay(rollDegrees = rollDegrees)
+            }
+
+            focusPoint?.let { point ->
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    drawCircle(
+                        color = ProAmber,
+                        radius = 44.dp.toPx(),
+                        center = point,
+                        style = Stroke(width = 2.dp.toPx())
+                    )
+                }
             }
         }
+
+        // Timer Countdown Overlay
+        TimerCountdownOverlay(secondsRemaining = uiState.countdownSeconds)
 
         // Brief Shutter Feedback Flash
         AnimatedVisibility(
@@ -193,7 +233,7 @@ fun CameraScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.6f))
+                    .background(Color.Black.copy(alpha = 0.55f))
             )
         }
 
@@ -204,7 +244,7 @@ fun CameraScreen(
                 .align(Alignment.TopCenter)
                 .background(OverlayScrim)
                 .statusBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 8.dp),
+                .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -214,20 +254,75 @@ fun CameraScreen(
                     isPaused = uiState.recordingState == RecordingState.PAUSED
                 )
             } else {
-                Text(
-                    text = "PROCAM",
-                    color = ProAmber,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 2.sp,
-                    style = MaterialTheme.typography.labelLarge
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    // Grid Toggle
+                    IconButton(onClick = { viewModel.cycleGridMode() }) {
+                        Icon(
+                            imageVector = if (uiState.gridMode == GridMode.OFF) {
+                                Icons.Rounded.GridOff
+                            } else {
+                                Icons.Rounded.GridOn
+                            },
+                            contentDescription = "Grid ${uiState.gridMode.label}",
+                            tint = if (uiState.gridMode != GridMode.OFF) ProAmber else Color.White
+                        )
+                    }
+
+                    // Level Indicator Toggle
+                    IconButton(onClick = { viewModel.toggleLevelIndicator() }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Straighten,
+                            contentDescription = "Level Indicator",
+                            tint = if (uiState.isLevelEnabled) ProAmber else Color.White
+                        )
+                    }
+
+                    // Photo / Pro Tools: Timer, Aspect Ratio, Burst
+                    if (uiState.captureMode != CaptureMode.VIDEO) {
+                        IconButton(onClick = { viewModel.cycleTimer() }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Timer,
+                                contentDescription = "Timer ${uiState.timerOption.label}",
+                                tint = if (uiState.timerOption != TimerOption.OFF) ProAmber else Color.White
+                            )
+                        }
+
+                        TopControlPill(
+                            text = uiState.aspectRatio.label,
+                            isActive = uiState.aspectRatio != AspectRatioOption.RATIO_4_3,
+                            onClick = { viewModel.cycleAspectRatio() }
+                        )
+
+                        IconButton(onClick = { viewModel.toggleBurstMode() }) {
+                            Icon(
+                                imageVector = Icons.Rounded.BurstMode,
+                                contentDescription = "Burst Capture",
+                                tint = if (uiState.isBurstModeEnabled) ProAmber else Color.White
+                            )
+                        }
+                    }
+                }
             }
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                // Video-only hardware controls (Quality, FPS, Stabilization)
+                // Pro Panel Expand/Collapse button in PRO mode
+                if (uiState.captureMode == CaptureMode.PRO) {
+                    IconButton(onClick = { viewModel.toggleProPanel() }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = "Toggle Pro Controls",
+                            tint = if (uiState.isProPanelExpanded) ProAmber else Color.White
+                        )
+                    }
+                }
+
+                // Video-only hardware controls
                 if (uiState.captureMode == CaptureMode.VIDEO && !isRecordingActive) {
                     if (uiState.capabilities.supportedVideoQualities.size > 1) {
                         TopControlPill(
@@ -254,9 +349,9 @@ fun CameraScreen(
                     }
                 }
 
-                // Flash (Photo mode) or Torch (Video mode)
+                // Flash (Photo/Pro) or Torch (Video)
                 if (uiState.capabilities.hasFlash) {
-                    if (uiState.captureMode == CaptureMode.PHOTO) {
+                    if (uiState.captureMode != CaptureMode.VIDEO) {
                         IconButton(onClick = { viewModel.cycleFlashMode() }) {
                             val icon = when (uiState.flashOption) {
                                 FlashOption.AUTO -> Icons.Rounded.FlashAuto
@@ -295,7 +390,7 @@ fun CameraScreen(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
-                .padding(top = 64.dp)
+                .padding(top = 60.dp)
         ) {
             Surface(
                 color = if (uiState.errorMessage != null) ProRed else OverlayScrim,
@@ -310,16 +405,36 @@ fun CameraScreen(
             }
         }
 
-        // Bottom DSLR Controls
+        // Bottom Stack: Optional Pro Controls Panel + Zoom + Mode Switcher + Shutter Row
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
                 .background(OverlayScrim)
-                .navigationBarsPadding()
-                .padding(top = 12.dp, bottom = 20.dp),
+                .navigationBarsPadding(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            // Expandable Pro Controls Panel (only in PRO mode)
+            AnimatedVisibility(
+                visible = uiState.captureMode == CaptureMode.PRO && uiState.isProPanelExpanded
+            ) {
+                ProControlsPanel(
+                    capabilities = uiState.capabilities.proCapabilities,
+                    settings = uiState.proSettings,
+                    selectedTab = uiState.selectedProTab,
+                    onSelectTab = { viewModel.selectProTab(it) },
+                    onEvChange = { viewModel.setEvIndex(it) },
+                    onIsoChange = { viewModel.setManualIso(it) },
+                    onShutterChange = { viewModel.setManualShutter(it) },
+                    onFocusChange = { viewModel.setManualFocus(it) },
+                    onWhiteBalanceChange = { viewModel.setWhiteBalance(it) },
+                    onToggleRaw = { viewModel.toggleRawCapture() },
+                    onResetAll = { viewModel.resetProSettings() }
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
             // Dynamic Zoom Presets
             if (uiState.capabilities.isZoomSupported) {
                 ZoomSelectorRow(
@@ -328,13 +443,13 @@ fun CameraScreen(
                     maxZoom = uiState.capabilities.maxZoomRatio,
                     onSelectZoom = { viewModel.setZoomRatio(it) }
                 )
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
             }
 
-            // Mode Switcher (PHOTO / VIDEO) — hidden during active recording
+            // Mode Switcher (PHOTO / VIDEO / PRO)
             if (!isRecordingActive) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     CaptureMode.entries.forEach { mode ->
@@ -362,17 +477,18 @@ fun CameraScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-            // Main Action Row: Left (Thumbnail or Pause/Resume) | Center (Shutter) | Right (Switch Camera)
+            // Main Action Row
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 32.dp),
+                    .padding(horizontal = 32.dp)
+                    .padding(bottom = 18.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                // Left Control: Pause/Resume during video recording, else Last Media Thumbnail
+                // Left Control
                 if (isRecordingActive) {
                     Box(
                         modifier = Modifier
@@ -435,7 +551,7 @@ fun CameraScreen(
                     }
                 }
 
-                // Center Control: Photo Shutter OR Video Record/Stop Button
+                // Center Shutter / Record Button
                 val shutterScale by animateFloatAsState(
                     targetValue = if (uiState.isCapturing) 0.88f else 1f,
                     label = "shutter_scale"
@@ -445,11 +561,15 @@ fun CameraScreen(
                         .size(78.dp)
                         .scale(shutterScale)
                         .clip(CircleShape)
-                        .border(4.dp, Color.White, CircleShape)
+                        .border(
+                            width = 4.dp,
+                            color = if (uiState.captureMode == CaptureMode.PRO) ProAmber else Color.White,
+                            shape = CircleShape
+                        )
                         .padding(6.dp)
-                        .clickable(enabled = uiState.isCameraReady && !uiState.isCapturing) {
-                            if (uiState.captureMode == CaptureMode.PHOTO) {
-                                viewModel.capturePhoto()
+                        .clickable(enabled = uiState.isCameraReady && !uiState.isCapturing && !uiState.isBurstCapturing) {
+                            if (uiState.captureMode != CaptureMode.VIDEO) {
+                                viewModel.triggerStillCapture()
                             } else {
                                 if (uiState.recordingState == RecordingState.IDLE) {
                                     val hasAudio = ContextCompat.checkSelfPermission(
@@ -468,7 +588,7 @@ fun CameraScreen(
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    if (uiState.captureMode == CaptureMode.PHOTO) {
+                    if (uiState.captureMode != CaptureMode.VIDEO) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -485,7 +605,7 @@ fun CameraScreen(
                     }
                 }
 
-                // Right Control: Front / Back Camera Switch (shown only if both lenses exist)
+                // Right Control: Switch Camera
                 val canSwitchLens = uiState.capabilities.hasBackCamera && uiState.capabilities.hasFrontCamera
                 if (canSwitchLens && !isRecordingActive) {
                     Box(
@@ -557,13 +677,13 @@ private fun TopControlPill(
                 shape = RoundedCornerShape(14.dp)
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
+            .padding(horizontal = 9.dp, vertical = 5.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = text,
             color = if (isActive) ProAmber else Color.White,
-            fontSize = 12.sp,
+            fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold
         )
     }
@@ -601,9 +721,7 @@ private fun ZoomSelectorRow(
             Box(
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(
-                        if (isSelected) ProAmber else Color.Black.copy(alpha = 0.55f)
-                    )
+                    .background(if (isSelected) ProAmber else Color.Black.copy(alpha = 0.55f))
                     .border(
                         width = 1.dp,
                         color = if (isSelected) ProAmber else Color.White.copy(alpha = 0.35f),
