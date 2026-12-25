@@ -36,6 +36,8 @@ import androidx.camera.video.VideoRecordEvent
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
+import com.procam.studio.settings.AppSettings
+import com.procam.studio.settings.PhotoFormatOption
 import com.procam.studio.util.MediaStoreUtils
 import java.io.File
 import java.util.concurrent.ExecutorService
@@ -71,6 +73,7 @@ class CameraController(private val context: Context) {
         stabilizationEnabled: Boolean,
         macroFocusFraction: Float,
         proSettings: ProManualSettings,
+        appSettings: AppSettings,
         onCapabilitiesDetected: (CameraHardwareCapabilities) -> Unit,
         onZoomChanged: (Float) -> Unit,
         onReady: () -> Unit,
@@ -107,6 +110,7 @@ class CameraController(private val context: Context) {
                         stabilizationEnabled = stabilizationEnabled,
                         macroFocusFraction = macroFocusFraction,
                         proSettings = proSettings,
+                        appSettings = appSettings,
                         onCapabilitiesDetected = onCapabilitiesDetected,
                         onZoomChanged = onZoomChanged,
                         onReady = onReady,
@@ -137,6 +141,7 @@ class CameraController(private val context: Context) {
         stabilizationEnabled: Boolean,
         macroFocusFraction: Float,
         proSettings: ProManualSettings,
+        appSettings: AppSettings,
         onCapabilitiesDetected: (CameraHardwareCapabilities) -> Unit,
         onZoomChanged: (Float) -> Unit,
         onReady: () -> Unit,
@@ -152,12 +157,10 @@ class CameraController(private val context: Context) {
                 else -> throw IllegalStateException("No camera hardware available on this device.")
             }
 
-            // Detect CameraX Extension availability for the selected lens
             val isHdrAvail = extManager?.isExtensionAvailable(baseSelector, ExtensionMode.HDR) == true
             val isNightAvail = extManager?.isExtensionAvailable(baseSelector, ExtensionMode.NIGHT) == true
             val isPortraitAvail = extManager?.isExtensionAvailable(baseSelector, ExtensionMode.BOKEH) == true
 
-            // Determine active extension selector (only for still modes)
             var activeExtensionMode = ExtensionMode.NONE
             val effectiveSelector: CameraSelector = when {
                 captureMode == CaptureMode.NIGHT && isNightAvail && extManager != null -> {
@@ -202,6 +205,7 @@ class CameraController(private val context: Context) {
             if (!isVideoFamily) {
                 val capture = ImageCapture.Builder()
                     .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+                    .setJpegQuality(appSettings.imageQuality.qualityPercent)
                     .apply {
                         if (activeExtensionMode == ExtensionMode.NONE) {
                             setResolutionSelector(resolutionSelector)
@@ -279,7 +283,6 @@ class CameraController(private val context: Context) {
 
             camera = boundCamera
 
-            // Read Camera2 hardware capabilities
             val camera2Info = Camera2CameraInfo.from(boundCamera.cameraInfo)
             activeCameraId = camera2Info.cameraId
 
@@ -351,7 +354,6 @@ class CameraController(private val context: Context) {
                 )
             )
 
-            // Apply mode-specific Camera2 adjustments
             when (captureMode) {
                 CaptureMode.PRO -> applyProSettings(proSettings)
                 CaptureMode.MACRO -> {
@@ -493,6 +495,7 @@ class CameraController(private val context: Context) {
     }
 
     fun capturePhoto(
+        appSettings: AppSettings,
         onSaved: (Uri) -> Unit,
         onError: (String) -> Unit
     ) {
@@ -502,30 +505,58 @@ class CameraController(private val context: Context) {
             return
         }
 
-        val outputOptions = MediaStoreUtils.createPhotoOutputOptions(context)
-        capture.takePicture(
-            outputOptions,
-            cameraExecutor,
-            object : ImageCapture.OnImageSavedCallback {
-                override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
-                    val savedUri = outputFileResults.savedUri
-                    mainExecutor.execute {
-                        if (savedUri != null) {
-                            onSaved(savedUri)
-                        } else {
-                            onError("Photo saved, but URI could not be retrieved.")
+        if (appSettings.photoFormat == PhotoFormatOption.JPEG) {
+            val outputOptions = MediaStoreUtils.createPhotoOutputOptions(context, appSettings)
+            capture.takePicture(
+                outputOptions,
+                cameraExecutor,
+                object : ImageCapture.OnImageSavedCallback {
+                    override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                        val savedUri = outputFileResults.savedUri
+                        mainExecutor.execute {
+                            if (savedUri != null) {
+                                onSaved(savedUri)
+                            } else {
+                                onError("Photo saved, but URI could not be retrieved.")
+                            }
+                        }
+                    }
+
+                    override fun onError(exception: ImageCaptureException) {
+                        Log.e(TAG, "Photo capture failed", exception)
+                        mainExecutor.execute {
+                            onError("Capture failed: ${exception.localizedMessage ?: "Unknown error"}")
                         }
                     }
                 }
+            )
+        } else {
+            val tempFile = File(context.cacheDir, "conv_${System.currentTimeMillis()}.jpg")
+            val outputOptions = ImageCapture.OutputFileOptions.Builder(tempFile).build()
+            capture.takePicture(
+                outputOptions,
+                cameraExecutor,
+                object : ImageCapture.OnImageSavedCallback {
+                    override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                        val convertedUri = MediaStoreUtils.saveConvertedPhotoToMediaStore(context, tempFile, appSettings)
+                        mainExecutor.execute {
+                            if (convertedUri != null) {
+                                onSaved(convertedUri)
+                            } else {
+                                onError("Failed to save ${appSettings.photoFormat.label} image.")
+                            }
+                        }
+                    }
 
-                override fun onError(exception: ImageCaptureException) {
-                    Log.e(TAG, "Photo capture failed", exception)
-                    mainExecutor.execute {
-                        onError("Capture failed: ${exception.localizedMessage ?: "Unknown error"}")
+                    override fun onError(exception: ImageCaptureException) {
+                        if (tempFile.exists()) tempFile.delete()
+                        mainExecutor.execute {
+                            onError("Capture failed: ${exception.localizedMessage ?: "Unknown error"}")
+                        }
                     }
                 }
-            }
-        )
+            )
+        }
     }
 
     fun capturePhotoToFile(
@@ -580,6 +611,7 @@ class CameraController(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     fun startVideoRecording(
+        appSettings: AppSettings,
         onStarted: (audioEnabled: Boolean) -> Unit,
         onDurationUpdate: (Long) -> Unit,
         onPaused: () -> Unit,
@@ -593,7 +625,7 @@ class CameraController(private val context: Context) {
             return
         }
 
-        val outputOptions = MediaStoreUtils.createVideoOutputOptions(context)
+        val outputOptions = MediaStoreUtils.createVideoOutputOptions(context, appSettings)
         val hasAudioPermission = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.RECORD_AUDIO
