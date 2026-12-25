@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.BurstMode
 import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.FlashAuto
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
@@ -108,7 +109,8 @@ import java.util.Locale
 fun CameraScreen(
     viewModel: CameraViewModel,
     onOpenGallery: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenDocScanner: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -160,7 +162,6 @@ fun CameraScreen(
         }
     }
 
-    // Track active camera screen for Volume Button Shutter
     DisposableEffect(Unit) {
         ShutterEvents.isCameraScreenActive = true
         onDispose {
@@ -332,7 +333,7 @@ fun CameraScreen(
                 .align(Alignment.TopCenter)
                 .background(OverlayScrim)
                 .statusBarsPadding()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = 6.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -432,7 +433,7 @@ fun CameraScreen(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                horizontalArrangement = Arrangement.spacedBy(0.dp)
             ) {
                 if (uiState.captureMode == CaptureMode.PRO) {
                     IconButton(onClick = { viewModel.toggleProPanel() }) {
@@ -504,7 +505,15 @@ fun CameraScreen(
                     }
                 }
 
+                // Dedicated Document Scanner Launcher
                 if (!isBusySession) {
+                    IconButton(onClick = onOpenDocScanner) {
+                        Icon(
+                            imageVector = Icons.Rounded.DocumentScanner,
+                            contentDescription = "Document Scanner",
+                            tint = ProAmber
+                        )
+                    }
                     IconButton(onClick = onOpenSettings) {
                         Icon(
                             imageVector = Icons.Rounded.Settings,
