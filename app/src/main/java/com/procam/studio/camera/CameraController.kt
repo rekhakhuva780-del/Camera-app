@@ -180,7 +180,9 @@ class CameraController(private val context: Context) {
                 val isoRange = camera2Info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
                 val exposureRange = camera2Info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
                 val minFocusDist = camera2Info.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
-                val awbModes = camera2Info.getCameraCharacteristic(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES)
+                val awbModes: List<WhiteBalanceMode> = camera2Info
+                    .getCameraCharacteristic(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES)
+                    ?.toList()
                     ?.mapNotNull { WhiteBalanceMode.fromCamera2Value(it) }
                     ?.distinct()
                     ?.ifEmpty { listOf(WhiteBalanceMode.AUTO) }
