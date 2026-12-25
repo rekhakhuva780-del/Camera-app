@@ -1,6 +1,10 @@
 package com.procam.studio.ui.camera
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -24,13 +28,21 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.FlashAuto
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
+import androidx.compose.material.icons.rounded.FlashlightOff
+import androidx.compose.material.icons.rounded.FlashlightOn
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.VideoStable
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -57,10 +69,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import com.procam.studio.camera.CameraViewModel
+import com.procam.studio.camera.CaptureMode
 import com.procam.studio.camera.FlashOption
+import com.procam.studio.camera.RecordingState
 import com.procam.studio.ui.theme.CameraBlack
 import com.procam.studio.ui.theme.OverlayScrim
 import com.procam.studio.ui.theme.ProAmber
@@ -71,7 +86,7 @@ import java.util.Locale
 @Composable
 fun CameraScreen(
     viewModel: CameraViewModel,
-    onOpenQuickPreview: (Uri) -> Unit
+    onOpenQuickPreview: (Uri, Boolean) -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -87,8 +102,25 @@ fun CameraScreen(
     var focusPoint by remember { mutableStateOf<Offset?>(null) }
     var showShutterFlash by remember { mutableStateOf(false) }
 
-    LaunchedEffect(lifecycleOwner) {
-        viewModel.bindCamera(lifecycleOwner, previewView)
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        // Proceed with video recording whether granted or denied (graceful fallback without audio)
+        viewModel.toggleVideoRecording()
+    }
+
+    // Rebind camera cleanly whenever mode, lens, or video config changes (only when not recording)
+    LaunchedEffect(
+        lifecycleOwner,
+        uiState.captureMode,
+        uiState.cameraLens,
+        uiState.videoQuality,
+        uiState.videoFps,
+        uiState.isStabilizationEnabled
+    ) {
+        if (uiState.recordingState == RecordingState.IDLE) {
+            viewModel.bindCamera(lifecycleOwner, previewView)
+        }
     }
 
     LaunchedEffect(focusPoint) {
@@ -113,12 +145,14 @@ fun CameraScreen(
         }
     }
 
+    val isRecordingActive = uiState.recordingState != RecordingState.IDLE
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(CameraBlack)
     ) {
-        // Live CameraX Viewfinder with Tap-to-Focus and Pinch-to-Zoom
+        // Live CameraX Viewfinder with Tap-to-Focus & Pinch-to-Zoom
         AndroidView(
             factory = { previewView },
             modifier = Modifier
@@ -170,30 +204,84 @@ fun CameraScreen(
                 .align(Alignment.TopCenter)
                 .background(OverlayScrim)
                 .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(
-                text = "PROCAM",
-                color = ProAmber,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 2.sp,
-                style = MaterialTheme.typography.labelLarge
-            )
+            if (isRecordingActive) {
+                RecordingTimerBadge(
+                    durationSec = uiState.recordingDurationSec,
+                    isPaused = uiState.recordingState == RecordingState.PAUSED
+                )
+            } else {
+                Text(
+                    text = "PROCAM",
+                    color = ProAmber,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 2.sp,
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
 
-            if (uiState.capabilities.hasFlash) {
-                IconButton(onClick = { viewModel.cycleFlashMode() }) {
-                    val icon = when (uiState.flashOption) {
-                        FlashOption.AUTO -> Icons.Rounded.FlashAuto
-                        FlashOption.ON -> Icons.Rounded.FlashOn
-                        FlashOption.OFF -> Icons.Rounded.FlashOff
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                // Video-only hardware controls (Quality, FPS, Stabilization)
+                if (uiState.captureMode == CaptureMode.VIDEO && !isRecordingActive) {
+                    if (uiState.capabilities.supportedVideoQualities.size > 1) {
+                        TopControlPill(
+                            text = uiState.videoQuality.label,
+                            isActive = true,
+                            onClick = { viewModel.cycleVideoQuality() }
+                        )
                     }
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = "Flash ${uiState.flashOption.label}",
-                        tint = if (uiState.flashOption == FlashOption.ON) ProAmber else Color.White
-                    )
+                    if (uiState.capabilities.supportedVideoFps.size > 1) {
+                        TopControlPill(
+                            text = uiState.videoFps.label,
+                            isActive = uiState.videoFps.fps == 60,
+                            onClick = { viewModel.cycleVideoFps() }
+                        )
+                    }
+                    if (uiState.capabilities.isVideoStabilizationSupported) {
+                        IconButton(onClick = { viewModel.toggleStabilization() }) {
+                            Icon(
+                                imageVector = Icons.Rounded.VideoStable,
+                                contentDescription = "Video Stabilization",
+                                tint = if (uiState.isStabilizationEnabled) ProAmber else Color.White
+                            )
+                        }
+                    }
+                }
+
+                // Flash (Photo mode) or Torch (Video mode)
+                if (uiState.capabilities.hasFlash) {
+                    if (uiState.captureMode == CaptureMode.PHOTO) {
+                        IconButton(onClick = { viewModel.cycleFlashMode() }) {
+                            val icon = when (uiState.flashOption) {
+                                FlashOption.AUTO -> Icons.Rounded.FlashAuto
+                                FlashOption.ON -> Icons.Rounded.FlashOn
+                                FlashOption.OFF -> Icons.Rounded.FlashOff
+                            }
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = "Flash ${uiState.flashOption.label}",
+                                tint = if (uiState.flashOption == FlashOption.ON) ProAmber else Color.White
+                            )
+                        }
+                    } else {
+                        IconButton(onClick = { viewModel.toggleTorch() }) {
+                            Icon(
+                                imageVector = if (uiState.isTorchEnabled) {
+                                    Icons.Rounded.FlashlightOn
+                                } else {
+                                    Icons.Rounded.FlashlightOff
+                                },
+                                contentDescription = "Torch",
+                                tint = if (uiState.isTorchEnabled) ProAmber else Color.White
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -222,7 +310,7 @@ fun CameraScreen(
             }
         }
 
-        // Bottom DSLR Controls (Zoom Selector + Mode Label + Shutter + Thumbnail)
+        // Bottom DSLR Controls
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -232,7 +320,7 @@ fun CameraScreen(
                 .padding(top = 12.dp, bottom = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Dynamic Zoom Presets (only shown if hardware supports zoom)
+            // Dynamic Zoom Presets
             if (uiState.capabilities.isZoomSupported) {
                 ZoomSelectorRow(
                     currentZoom = uiState.currentZoomRatio,
@@ -240,21 +328,43 @@ fun CameraScreen(
                     maxZoom = uiState.capabilities.maxZoomRatio,
                     onSelectZoom = { viewModel.setZoomRatio(it) }
                 )
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(12.dp))
             }
 
-            // Active Mode Indicator
-            Text(
-                text = "PHOTO",
-                color = ProAmber,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 1.5.sp
-            )
+            // Mode Switcher (PHOTO / VIDEO) — hidden during active recording
+            if (!isRecordingActive) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(24.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CaptureMode.entries.forEach { mode ->
+                        val isSelected = uiState.captureMode == mode
+                        Text(
+                            text = mode.label,
+                            color = if (isSelected) ProAmber else Color.White.copy(alpha = 0.7f),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            letterSpacing = 1.5.sp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { viewModel.selectCaptureMode(mode) }
+                                .padding(horizontal = 12.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            } else {
+                Text(
+                    text = if (uiState.recordingState == RecordingState.PAUSED) "PAUSED" else "RECORDING",
+                    color = ProRed,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.5.sp
+                )
+            }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
-            // Main Shutter Row
+            // Main Action Row: Left (Thumbnail or Pause/Resume) | Center (Shutter) | Right (Switch Camera)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -262,35 +372,70 @@ fun CameraScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                // Last Captured Photo Thumbnail
-                Box(
-                    modifier = Modifier
-                        .size(54.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.12f))
-                        .border(1.5.dp, Color.White.copy(alpha = 0.6f), CircleShape)
-                        .clickable(enabled = uiState.lastCapturedUri != null) {
-                            uiState.lastCapturedUri?.let(onOpenQuickPreview)
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (uiState.lastCapturedUri != null) {
-                        AsyncImage(
-                            model = uiState.lastCapturedUri,
-                            contentDescription = "Last captured photo",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
+                // Left Control: Pause/Resume during video recording, else Last Media Thumbnail
+                if (isRecordingActive) {
+                    Box(
+                        modifier = Modifier
+                            .size(54.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.16f))
+                            .border(1.5.dp, Color.White, CircleShape)
+                            .clickable { viewModel.togglePauseResumeRecording() },
+                        contentAlignment = Alignment.Center
+                    ) {
                         Icon(
-                            imageVector = Icons.Rounded.PhotoLibrary,
-                            contentDescription = "No photos yet",
-                            tint = Color.White.copy(alpha = 0.7f)
+                            imageVector = if (uiState.recordingState == RecordingState.PAUSED) {
+                                Icons.Rounded.PlayArrow
+                            } else {
+                                Icons.Rounded.Pause
+                            },
+                            contentDescription = "Pause or Resume Recording",
+                            tint = Color.White,
+                            modifier = Modifier.size(28.dp)
                         )
+                    }
+                } else {
+                    val lastMedia = uiState.lastCapturedMedia
+                    Box(
+                        modifier = Modifier
+                            .size(54.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.12f))
+                            .border(1.5.dp, Color.White.copy(alpha = 0.6f), CircleShape)
+                            .clickable(enabled = lastMedia != null) {
+                                if (lastMedia != null) {
+                                    onOpenQuickPreview(lastMedia.uri, lastMedia.isVideo)
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (lastMedia != null) {
+                            if (lastMedia.isVideo) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Videocam,
+                                    contentDescription = "Last recorded video",
+                                    tint = ProAmber,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            } else {
+                                AsyncImage(
+                                    model = lastMedia.uri,
+                                    contentDescription = "Last captured photo",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.PhotoLibrary,
+                                contentDescription = "No media yet",
+                                tint = Color.White.copy(alpha = 0.7f)
+                            )
+                        }
                     }
                 }
 
-                // Large DSLR Shutter Button
+                // Center Control: Photo Shutter OR Video Record/Stop Button
                 val shutterScale by animateFloatAsState(
                     targetValue = if (uiState.isCapturing) 0.88f else 1f,
                     label = "shutter_scale"
@@ -302,17 +447,125 @@ fun CameraScreen(
                         .clip(CircleShape)
                         .border(4.dp, Color.White, CircleShape)
                         .padding(6.dp)
-                        .clip(CircleShape)
-                        .background(if (uiState.isCameraReady) Color.White else Color.Gray)
                         .clickable(enabled = uiState.isCameraReady && !uiState.isCapturing) {
-                            viewModel.capturePhoto()
-                        }
-                )
+                            if (uiState.captureMode == CaptureMode.PHOTO) {
+                                viewModel.capturePhoto()
+                            } else {
+                                if (uiState.recordingState == RecordingState.IDLE) {
+                                    val hasAudio = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.RECORD_AUDIO
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (hasAudio) {
+                                        viewModel.toggleVideoRecording()
+                                    } else {
+                                        audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
+                                } else {
+                                    viewModel.toggleVideoRecording()
+                                }
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (uiState.captureMode == CaptureMode.PHOTO) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                                .background(if (uiState.isCameraReady) Color.White else Color.Gray)
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(if (isRecordingActive) 30.dp else 62.dp)
+                                .clip(if (isRecordingActive) RoundedCornerShape(6.dp) else CircleShape)
+                                .background(if (uiState.isCameraReady) ProRed else Color.Gray)
+                        )
+                    }
+                }
 
-                // Balanced right spacer (reserved for Camera Switch in Stage 2)
-                Spacer(modifier = Modifier.size(54.dp))
+                // Right Control: Front / Back Camera Switch (shown only if both lenses exist)
+                val canSwitchLens = uiState.capabilities.hasBackCamera && uiState.capabilities.hasFrontCamera
+                if (canSwitchLens && !isRecordingActive) {
+                    Box(
+                        modifier = Modifier
+                            .size(54.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.14f))
+                            .border(1.dp, Color.White.copy(alpha = 0.4f), CircleShape)
+                            .clickable { viewModel.switchCamera() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Cameraswitch,
+                            contentDescription = "Switch Camera",
+                            tint = Color.White,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                } else {
+                    Spacer(modifier = Modifier.size(54.dp))
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun RecordingTimerBadge(durationSec: Long, isPaused: Boolean) {
+    val minutes = durationSec / 60
+    val seconds = durationSec % 60
+    val formatted = String.format(Locale.US, "%02d:%02d", minutes, seconds)
+
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color.Black.copy(alpha = 0.65f))
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(10.dp)
+                .clip(CircleShape)
+                .background(if (isPaused) ProAmber else ProRed)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = formatted,
+            color = Color.White,
+            fontWeight = FontWeight.Bold,
+            fontSize = 14.sp
+        )
+    }
+}
+
+@Composable
+private fun TopControlPill(
+    text: String,
+    isActive: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (isActive) ProAmber.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.12f))
+            .border(
+                width = 1.dp,
+                color = if (isActive) ProAmber else Color.White.copy(alpha = 0.35f),
+                shape = RoundedCornerShape(14.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            color = if (isActive) ProAmber else Color.White,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold
+        )
     }
 }
 
