@@ -12,8 +12,8 @@ android {
         applicationId = "com.procam.studio"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.0.0-stage5"
+        versionCode = 6
+        versionName = "1.0.0-stage6"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -80,7 +80,7 @@ dependencies {
     // Navigation Compose
     implementation("androidx.navigation:navigation-compose:2.8.4")
 
-    // CameraX & Camera2 Interop + Video
+    // CameraX & Camera2 Interop + Video + Extensions
     val cameraxVersion = "1.4.0"
     implementation("androidx.camera:camera-core:$cameraxVersion")
     implementation("androidx.camera:camera-camera2:$cameraxVersion")
