@@ -12,8 +12,8 @@ android {
         applicationId = "com.procam.studio"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.0.0-stage4"
+        versionCode = 5
+        versionName = "1.0.0-stage5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -93,7 +93,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("androidx.concurrent:concurrent-futures-ktx:1.2.0")
 
-    // Image loading for thumbnail & quick preview
+    // Image loading for thumbnail & gallery
     implementation("io.coil-kt:coil-compose:2.7.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
