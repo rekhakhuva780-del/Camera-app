@@ -2,7 +2,6 @@ package com.procam.studio.ui.camera
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.view.PreviewView
@@ -97,7 +96,7 @@ import java.util.Locale
 @Composable
 fun CameraScreen(
     viewModel: CameraViewModel,
-    onOpenQuickPreview: (Uri, Boolean) -> Unit
+    onOpenGallery: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -158,7 +157,6 @@ fun CameraScreen(
 
     val isRecordingActive = uiState.recordingState != RecordingState.IDLE
 
-    // Viewfinder framing based on selected aspect ratio (in Video mode always Full)
     val viewfinderModifier = if (uiState.captureMode == CaptureMode.VIDEO || uiState.aspectRatio == AspectRatioOption.FULL) {
         Modifier.fillMaxSize()
     } else {
@@ -178,7 +176,6 @@ fun CameraScreen(
             .fillMaxSize()
             .background(CameraBlack)
     ) {
-        // Framed Camera Viewfinder + Grid & Level Overlays
         Box(
             modifier = viewfinderModifier
                 .align(Alignment.Center)
@@ -221,10 +218,8 @@ fun CameraScreen(
             }
         }
 
-        // Timer Countdown Overlay
         TimerCountdownOverlay(secondsRemaining = uiState.countdownSeconds)
 
-        // Brief Shutter Feedback Flash
         AnimatedVisibility(
             visible = showShutterFlash,
             enter = fadeIn(),
@@ -258,7 +253,6 @@ fun CameraScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    // Grid Toggle
                     IconButton(onClick = { viewModel.cycleGridMode() }) {
                         Icon(
                             imageVector = if (uiState.gridMode == GridMode.OFF) {
@@ -271,7 +265,6 @@ fun CameraScreen(
                         )
                     }
 
-                    // Level Indicator Toggle
                     IconButton(onClick = { viewModel.toggleLevelIndicator() }) {
                         Icon(
                             imageVector = Icons.Rounded.Straighten,
@@ -280,7 +273,6 @@ fun CameraScreen(
                         )
                     }
 
-                    // Photo / Pro Tools: Timer, Aspect Ratio, Burst
                     if (uiState.captureMode != CaptureMode.VIDEO) {
                         IconButton(onClick = { viewModel.cycleTimer() }) {
                             Icon(
@@ -311,7 +303,6 @@ fun CameraScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                // Pro Panel Expand/Collapse button in PRO mode
                 if (uiState.captureMode == CaptureMode.PRO) {
                     IconButton(onClick = { viewModel.toggleProPanel() }) {
                         Icon(
@@ -322,7 +313,6 @@ fun CameraScreen(
                     }
                 }
 
-                // Video-only hardware controls
                 if (uiState.captureMode == CaptureMode.VIDEO && !isRecordingActive) {
                     if (uiState.capabilities.supportedVideoQualities.size > 1) {
                         TopControlPill(
@@ -349,7 +339,6 @@ fun CameraScreen(
                     }
                 }
 
-                // Flash (Photo/Pro) or Torch (Video)
                 if (uiState.capabilities.hasFlash) {
                     if (uiState.captureMode != CaptureMode.VIDEO) {
                         IconButton(onClick = { viewModel.cycleFlashMode() }) {
@@ -405,7 +394,7 @@ fun CameraScreen(
             }
         }
 
-        // Bottom Stack: Optional Pro Controls Panel + Zoom + Mode Switcher + Shutter Row
+        // Bottom Controls
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -414,7 +403,6 @@ fun CameraScreen(
                 .navigationBarsPadding(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Expandable Pro Controls Panel (only in PRO mode)
             AnimatedVisibility(
                 visible = uiState.captureMode == CaptureMode.PRO && uiState.isProPanelExpanded
             ) {
@@ -435,7 +423,6 @@ fun CameraScreen(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Dynamic Zoom Presets
             if (uiState.capabilities.isZoomSupported) {
                 ZoomSelectorRow(
                     currentZoom = uiState.currentZoomRatio,
@@ -446,7 +433,6 @@ fun CameraScreen(
                 Spacer(modifier = Modifier.height(10.dp))
             }
 
-            // Mode Switcher (PHOTO / VIDEO / PRO)
             if (!isRecordingActive) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(20.dp),
@@ -479,7 +465,6 @@ fun CameraScreen(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Main Action Row
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -488,7 +473,7 @@ fun CameraScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                // Left Control
+                // Left Control: Pause/Resume OR Built-in Gallery Thumbnail
                 if (isRecordingActive) {
                     Box(
                         modifier = Modifier
@@ -518,25 +503,21 @@ fun CameraScreen(
                             .clip(CircleShape)
                             .background(Color.White.copy(alpha = 0.12f))
                             .border(1.5.dp, Color.White.copy(alpha = 0.6f), CircleShape)
-                            .clickable(enabled = lastMedia != null) {
-                                if (lastMedia != null) {
-                                    onOpenQuickPreview(lastMedia.uri, lastMedia.isVideo)
-                                }
-                            },
+                            .clickable { onOpenGallery() },
                         contentAlignment = Alignment.Center
                     ) {
                         if (lastMedia != null) {
                             if (lastMedia.isVideo) {
                                 Icon(
                                     imageVector = Icons.Rounded.Videocam,
-                                    contentDescription = "Last recorded video",
+                                    contentDescription = "Open Gallery",
                                     tint = ProAmber,
                                     modifier = Modifier.size(28.dp)
                                 )
                             } else {
                                 AsyncImage(
                                     model = lastMedia.uri,
-                                    contentDescription = "Last captured photo",
+                                    contentDescription = "Open Gallery",
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
                                 )
@@ -544,8 +525,8 @@ fun CameraScreen(
                         } else {
                             Icon(
                                 imageVector = Icons.Rounded.PhotoLibrary,
-                                contentDescription = "No media yet",
-                                tint = Color.White.copy(alpha = 0.7f)
+                                contentDescription = "Open Gallery",
+                                tint = Color.White.copy(alpha = 0.85f)
                             )
                         }
                     }
