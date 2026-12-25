@@ -11,14 +11,19 @@ import androidx.navigation.navArgument
 import com.procam.studio.camera.CameraViewModel
 import com.procam.studio.permissions.CameraPermissionGate
 import com.procam.studio.ui.camera.CameraScreen
+import com.procam.studio.ui.editor.PhotoEditorScreen
 import com.procam.studio.ui.preview.QuickPreviewScreen
 
 object Routes {
     const val CAMERA = "camera"
     const val PREVIEW = "preview/{uri}/{isVideo}"
+    const val EDITOR = "editor/{uri}"
 
     fun preview(uri: Uri, isVideo: Boolean): String =
         "preview/${Uri.encode(uri.toString())}/$isVideo"
+
+    fun editor(uri: Uri): String =
+        "editor/${Uri.encode(uri.toString())}"
 }
 
 @Composable
@@ -55,7 +60,31 @@ fun AppNavigation() {
                 QuickPreviewScreen(
                     mediaUri = mediaUri,
                     isVideo = isVideo,
-                    onBack = { navController.popBackStack() }
+                    onBack = { navController.popBackStack() },
+                    onEditPhoto = { uri ->
+                        navController.navigate(Routes.editor(uri))
+                    }
+                )
+            }
+        }
+
+        composable(
+            route = Routes.EDITOR,
+            arguments = listOf(
+                navArgument("uri") { type = NavType.StringType }
+            )
+        ) { backStackEntry ->
+            val encodedUri = backStackEntry.arguments?.getString("uri")
+            val photoUri = encodedUri?.let { Uri.parse(Uri.decode(it)) }
+            if (photoUri != null) {
+                PhotoEditorScreen(
+                    photoUri = photoUri,
+                    onBack = { navController.popBackStack() },
+                    onSaved = { savedUri ->
+                        navController.navigate(Routes.preview(savedUri, false)) {
+                            popUpTo(Routes.CAMERA)
+                        }
+                    }
                 )
             }
         }
