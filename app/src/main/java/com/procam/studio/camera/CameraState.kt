@@ -8,7 +8,27 @@ import androidx.camera.video.Quality
 enum class CaptureMode(val label: String) {
     PHOTO("PHOTO"),
     VIDEO("VIDEO"),
-    PRO("PRO")
+    PRO("PRO"),
+    NIGHT("NIGHT"),
+    PORTRAIT("PORTRAIT"),
+    MACRO("MACRO"),
+    SLOW_MO("SLOW-MO"),
+    TIME_LAPSE("TIMELAPSE"),
+    PANORAMA("PANO")
+}
+
+enum class TimeLapseInterval(val intervalSec: Int, val label: String) {
+    SEC_1(1, "1s"),
+    SEC_2(2, "2s"),
+    SEC_5(5, "5s"),
+    SEC_10(10, "10s");
+
+    fun next(): TimeLapseInterval = when (this) {
+        SEC_1 -> SEC_2
+        SEC_2 -> SEC_5
+        SEC_5 -> SEC_10
+        SEC_10 -> SEC_1
+    }
 }
 
 enum class CameraLens(val selector: CameraSelector) {
@@ -72,9 +92,28 @@ data class CameraHardwareCapabilities(
     val isZoomSupported: Boolean = false,
     val supportedVideoQualities: List<VideoQualityOption> = listOf(VideoQualityOption.FHD, VideoQualityOption.HD),
     val supportedVideoFps: List<VideoFpsOption> = listOf(VideoFpsOption.FPS_30),
+    val maxSupportedFps: Int = 30,
     val isVideoStabilizationSupported: Boolean = false,
+    val isHdrSupported: Boolean = false,
+    val isNightExtensionSupported: Boolean = false,
+    val isPortraitSupported: Boolean = false,
+    val isMacroSupported: Boolean = false,
+    val isSlowMotionSupported: Boolean = false,
     val proCapabilities: ProHardwareCapabilities = ProHardwareCapabilities()
-)
+) {
+    val availableModes: List<CaptureMode>
+        get() = buildList {
+            add(CaptureMode.PHOTO)
+            add(CaptureMode.VIDEO)
+            add(CaptureMode.PRO)
+            add(CaptureMode.NIGHT)
+            if (isPortraitSupported) add(CaptureMode.PORTRAIT)
+            if (isMacroSupported) add(CaptureMode.MACRO)
+            if (isSlowMotionSupported) add(CaptureMode.SLOW_MO)
+            add(CaptureMode.TIME_LAPSE)
+            add(CaptureMode.PANORAMA)
+        }
+}
 
 data class CameraUiState(
     val captureMode: CaptureMode = CaptureMode.PHOTO,
@@ -83,6 +122,7 @@ data class CameraUiState(
     val isCapturing: Boolean = false,
     val flashOption: FlashOption = FlashOption.AUTO,
     val isTorchEnabled: Boolean = false,
+    val isHdrEnabled: Boolean = false,
     val currentZoomRatio: Float = 1f,
     val videoQuality: VideoQualityOption = VideoQualityOption.FHD,
     val videoFps: VideoFpsOption = VideoFpsOption.FPS_30,
@@ -96,6 +136,14 @@ data class CameraUiState(
     val aspectRatio: AspectRatioOption = AspectRatioOption.RATIO_4_3,
     val isBurstModeEnabled: Boolean = false,
     val isBurstCapturing: Boolean = false,
+    val macroFocusFraction: Float = 0.85f,
+    val timeLapseInterval: TimeLapseInterval = TimeLapseInterval.SEC_2,
+    val isTimeLapseRunning: Boolean = false,
+    val timeLapseFramesCaptured: Int = 0,
+    val isEncodingTimeLapse: Boolean = false,
+    val isPanoramaCapturing: Boolean = false,
+    val panoramaFrameCount: Int = 0,
+    val isStitchingPanorama: Boolean = false,
     val proSettings: ProManualSettings = ProManualSettings(),
     val selectedProTab: ProControlTab = ProControlTab.EV,
     val isProPanelExpanded: Boolean = true,
