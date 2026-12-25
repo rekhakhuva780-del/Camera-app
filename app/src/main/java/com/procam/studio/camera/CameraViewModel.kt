@@ -6,6 +6,8 @@ import androidx.camera.view.PreviewView
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.viewModelScope
+import com.procam.studio.settings.SettingsRepository
+import com.procam.studio.util.ShutterSoundPlayer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -21,9 +23,16 @@ import java.io.File
 class CameraViewModel(application: Application) : AndroidViewModel(application) {
 
     private val appContext = application.applicationContext
+    private val settingsRepo = SettingsRepository.getInstance(appContext)
     private val controller = CameraController(appContext)
+    private val soundPlayer = ShutterSoundPlayer()
 
-    private val _uiState = MutableStateFlow(CameraUiState())
+    private val _uiState = MutableStateFlow(
+        CameraUiState(
+            cameraLens = settingsRepo.settings.value.defaultCamera,
+            gridMode = settingsRepo.settings.value.gridMode
+        )
+    )
     val uiState: StateFlow<CameraUiState> = _uiState.asStateFlow()
 
     private var timerJob: Job? = null
@@ -33,6 +42,14 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     private var lastLifecycleOwner: LifecycleOwner? = null
     private var lastPreviewView: PreviewView? = null
+
+    init {
+        viewModelScope.launch {
+            settingsRepo.settings.collect { appSettings ->
+                _uiState.update { it.copy(gridMode = appSettings.gridMode) }
+            }
+        }
+    }
 
     fun bindCamera(lifecycleOwner: LifecycleOwner, previewView: PreviewView) {
         lastLifecycleOwner = lifecycleOwner
@@ -52,6 +69,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             stabilizationEnabled = current.isStabilizationEnabled,
             macroFocusFraction = current.macroFocusFraction,
             proSettings = current.proSettings,
+            appSettings = settingsRepo.settings.value,
             onCapabilitiesDetected = { capabilities ->
                 _uiState.update { state ->
                     val adjustedQuality = if (state.videoQuality in capabilities.supportedVideoQualities) {
@@ -200,6 +218,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             mkdirs()
         }
         timeLapseFrames.clear()
+        soundPlayer.playVideoStart(settingsRepo.settings.value.shutterSoundEnabled)
         _uiState.update {
             it.copy(
                 isTimeLapseRunning = true,
@@ -224,9 +243,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                     },
                     onError = { frameDone = true }
                 )
-                while (!frameDone && isActive) {
-                    delay(50L)
-                }
+                while (!frameDone && isActive) delay(50L)
                 delay(_uiState.value.timeLapseInterval.intervalSec * 1000L)
             }
         }
@@ -234,6 +251,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun stopAndEncodeTimeLapse() {
         timeLapseJob?.cancel()
+        soundPlayer.playVideoStop(settingsRepo.settings.value.shutterSoundEnabled)
         val captured = timeLapseFrames.toList()
         _uiState.update { it.copy(isTimeLapseRunning = false) }
 
@@ -288,6 +306,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         val frameFile = File(cacheDir, "pano_${panoramaFrames.size}.jpg")
+        soundPlayer.playShutter(settingsRepo.settings.value.shutterSoundEnabled)
         _uiState.update { it.copy(isCapturing = true, isPanoramaCapturing = true, errorMessage = null) }
 
         controller.capturePhotoToFile(
@@ -302,9 +321,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                         statusMessage = if (count >= 6) "Max 6 frames — stitching..." else "Frame $count/6 captured — pan right"
                     )
                 }
-                if (count >= 6) {
-                    finishPanorama()
-                }
+                if (count >= 6) finishPanorama()
             },
             onError = { err ->
                 _uiState.update { it.copy(isCapturing = false, errorMessage = err) }
@@ -388,6 +405,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     fun cycleGridMode() {
         val next = _uiState.value.gridMode.next()
+        settingsRepo.update { it.copy(gridMode = next) }
         _uiState.update { it.copy(gridMode = next, statusMessage = "Grid: ${next.label}") }
     }
 
@@ -461,7 +479,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update {
             it.copy(
                 proSettings = it.proSettings.copy(isRawEnabled = next),
-                statusMessage = if (next) "RAW/DNG Capture ON" else "JPEG Capture ON"
+                statusMessage = if (next) "RAW/DNG Capture ON" else "Standard Format ON"
             )
         }
     }
@@ -556,14 +574,17 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun captureSinglePhotoNow() {
+        val appSettings = settingsRepo.settings.value
+        soundPlayer.playShutter(appSettings.shutterSoundEnabled)
         _uiState.update { it.copy(isCapturing = true, errorMessage = null) }
         controller.capturePhoto(
+            appSettings = appSettings,
             onSaved = { uri: Uri ->
                 _uiState.update {
                     it.copy(
                         isCapturing = false,
                         lastCapturedMedia = LastCapturedMedia(uri = uri, isVideo = false),
-                        statusMessage = "Photo saved to Gallery"
+                        statusMessage = "Photo saved (${appSettings.photoFormat.extension.uppercase()})"
                     )
                 }
             },
@@ -575,12 +596,15 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun captureBurstNow() {
         val totalShots = 5
+        val appSettings = settingsRepo.settings.value
         viewModelScope.launch {
             _uiState.update { it.copy(isBurstCapturing = true, errorMessage = null) }
             for (shot in 1..totalShots) {
+                soundPlayer.playShutter(appSettings.shutterSoundEnabled)
                 _uiState.update { it.copy(isCapturing = true, statusMessage = "Burst $shot / $totalShots") }
                 var done = false
                 controller.capturePhoto(
+                    appSettings = appSettings,
                     onSaved = { uri ->
                         _uiState.update {
                             it.copy(
@@ -605,6 +629,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun captureRawNow() {
+        soundPlayer.playShutter(settingsRepo.settings.value.shutterSoundEnabled)
         _uiState.update { it.copy(isCapturing = true, statusMessage = "Capturing RAW/DNG...", errorMessage = null) }
         controller.captureRawDng(
             proSettings = _uiState.value.proSettings,
@@ -639,7 +664,10 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun startVideoRecording() {
         if (!_uiState.value.isCameraReady) return
+        val appSettings = settingsRepo.settings.value
+        soundPlayer.playVideoStart(appSettings.shutterSoundEnabled)
         controller.startVideoRecording(
+            appSettings = appSettings,
             onStarted = { audioEnabled ->
                 _uiState.update {
                     it.copy(
@@ -660,6 +688,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 _uiState.update { it.copy(recordingState = RecordingState.RECORDING, statusMessage = "Recording Resumed") }
             },
             onSaved = { uri ->
+                soundPlayer.playVideoStop(settingsRepo.settings.value.shutterSoundEnabled)
                 _uiState.update {
                     it.copy(
                         recordingState = RecordingState.IDLE,
@@ -701,6 +730,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         super.onCleared()
         timerJob?.cancel()
         timeLapseJob?.cancel()
+        soundPlayer.release()
         controller.release()
     }
 }
