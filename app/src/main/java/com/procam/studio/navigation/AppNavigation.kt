@@ -15,9 +15,10 @@ import com.procam.studio.ui.preview.QuickPreviewScreen
 
 object Routes {
     const val CAMERA = "camera"
-    const val PREVIEW = "preview/{uri}"
+    const val PREVIEW = "preview/{uri}/{isVideo}"
 
-    fun preview(uri: Uri): String = "preview/${Uri.encode(uri.toString())}"
+    fun preview(uri: Uri, isVideo: Boolean): String =
+        "preview/${Uri.encode(uri.toString())}/$isVideo"
 }
 
 @Composable
@@ -33,8 +34,8 @@ fun AppNavigation() {
             CameraPermissionGate {
                 CameraScreen(
                     viewModel = cameraViewModel,
-                    onOpenQuickPreview = { uri ->
-                        navController.navigate(Routes.preview(uri))
+                    onOpenQuickPreview = { uri, isVideo ->
+                        navController.navigate(Routes.preview(uri, isVideo))
                     }
                 )
             }
@@ -42,13 +43,18 @@ fun AppNavigation() {
 
         composable(
             route = Routes.PREVIEW,
-            arguments = listOf(navArgument("uri") { type = NavType.StringType })
+            arguments = listOf(
+                navArgument("uri") { type = NavType.StringType },
+                navArgument("isVideo") { type = NavType.BoolType }
+            )
         ) { backStackEntry ->
             val encodedUri = backStackEntry.arguments?.getString("uri")
-            val photoUri = encodedUri?.let { Uri.parse(Uri.decode(it)) }
-            if (photoUri != null) {
+            val isVideo = backStackEntry.arguments?.getBoolean("isVideo") ?: false
+            val mediaUri = encodedUri?.let { Uri.parse(Uri.decode(it)) }
+            if (mediaUri != null) {
                 QuickPreviewScreen(
-                    photoUri = photoUri,
+                    mediaUri = mediaUri,
+                    isVideo = isVideo,
                     onBack = { navController.popBackStack() }
                 )
             }
