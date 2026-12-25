@@ -15,10 +15,12 @@ import com.procam.studio.ui.camera.CameraScreen
 import com.procam.studio.ui.editor.PhotoEditorScreen
 import com.procam.studio.ui.gallery.GalleryScreen
 import com.procam.studio.ui.gallery.MediaViewerScreen
+import com.procam.studio.ui.settings.SettingsScreen
 
 object Routes {
     const val CAMERA = "camera"
     const val GALLERY = "gallery"
+    const val SETTINGS = "settings"
     const val VIEWER = "viewer/{uri}/{isVideo}"
     const val EDITOR = "editor/{uri}"
 
@@ -45,9 +47,18 @@ fun AppNavigation() {
                     viewModel = cameraViewModel,
                     onOpenGallery = {
                         navController.navigate(Routes.GALLERY)
+                    },
+                    onOpenSettings = {
+                        navController.navigate(Routes.SETTINGS)
                     }
                 )
             }
+        }
+
+        composable(Routes.SETTINGS) {
+            SettingsScreen(
+                onBack = { navController.popBackStack() }
+            )
         }
 
         composable(Routes.GALLERY) {
