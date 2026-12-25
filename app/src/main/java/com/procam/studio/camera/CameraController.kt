@@ -4,15 +4,25 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraMetadata
+import android.hardware.camera2.CaptureRequest
 import android.net.Uri
 import android.util.Log
 import android.util.Range
+import androidx.annotation.OptIn
+import androidx.camera.camera2.interop.Camera2CameraControl
+import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.CaptureRequestOptions
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.DynamicRange
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FallbackStrategy
 import androidx.camera.video.QualitySelector
@@ -32,13 +42,16 @@ class CameraController(private val context: Context) {
 
     private val mainExecutor = ContextCompat.getMainExecutor(context)
     private val cameraExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val rawCaptureHelper = RawCaptureHelper(context)
 
     private var cameraProvider: ProcessCameraProvider? = null
     private var camera: Camera? = null
     private var imageCapture: ImageCapture? = null
     private var videoCapture: VideoCapture<Recorder>? = null
     private var activeRecording: Recording? = null
+    private var activeCameraId: String? = null
 
+    @OptIn(ExperimentalCamera2Interop::class)
     fun bindCamera(
         lifecycleOwner: LifecycleOwner,
         previewView: PreviewView,
@@ -46,9 +59,11 @@ class CameraController(private val context: Context) {
         cameraLens: CameraLens,
         flashOption: FlashOption,
         torchEnabled: Boolean,
+        aspectRatio: AspectRatioOption,
         videoQuality: VideoQualityOption,
         videoFps: VideoFpsOption,
         stabilizationEnabled: Boolean,
+        proSettings: ProManualSettings,
         onCapabilitiesDetected: (CameraHardwareCapabilities) -> Unit,
         onZoomChanged: (Float) -> Unit,
         onReady: () -> Unit,
@@ -69,16 +84,28 @@ class CameraController(private val context: Context) {
                     else -> throw IllegalStateException("No camera hardware available on this device.")
                 }
 
+                val ratioStrategy = when (aspectRatio) {
+                    AspectRatioOption.RATIO_16_9, AspectRatioOption.FULL ->
+                        AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
+                    AspectRatioOption.RATIO_4_3, AspectRatioOption.RATIO_1_1 ->
+                        AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
+                }
+                val resolutionSelector = ResolutionSelector.Builder()
+                    .setAspectRatioStrategy(ratioStrategy)
+                    .build()
+
                 val preview = Preview.Builder()
+                    .setResolutionSelector(resolutionSelector)
                     .build()
                     .also { it.surfaceProvider = previewView.surfaceProvider }
 
                 provider.unbindAll()
 
                 val boundCamera: Camera
-                if (captureMode == CaptureMode.PHOTO) {
+                if (captureMode != CaptureMode.VIDEO) {
                     val capture = ImageCapture.Builder()
                         .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+                        .setResolutionSelector(resolutionSelector)
                         .setFlashMode(flashOption.cameraXMode)
                         .build()
                     imageCapture = capture
@@ -93,7 +120,6 @@ class CameraController(private val context: Context) {
                 } else {
                     imageCapture = null
 
-                    // Inspect supported FPS and video capabilities via a quick Preview bind first
                     val probeCamera = provider.bindToLifecycle(lifecycleOwner, targetSelector, preview)
                     val videoCapabilities = Recorder.getVideoCapabilities(probeCamera.cameraInfo)
                     val rawQualities = videoCapabilities.getSupportedQualities(DynamicRange.SDR)
@@ -147,6 +173,40 @@ class CameraController(private val context: Context) {
 
                 camera = boundCamera
 
+                // Extract Camera2 hardware capabilities
+                val camera2Info = Camera2CameraInfo.from(boundCamera.cameraInfo)
+                activeCameraId = camera2Info.cameraId
+
+                val isoRange = camera2Info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
+                val exposureRange = camera2Info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
+                val minFocusDist = camera2Info.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
+                val awbModes = camera2Info.getCameraCharacteristic(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES)
+                    ?.mapNotNull { WhiteBalanceMode.fromCamera2Value(it) }
+                    ?.distinct()
+                    ?.ifEmpty { listOf(WhiteBalanceMode.AUTO) }
+                    ?: listOf(WhiteBalanceMode.AUTO)
+
+                val hwCaps = camera2Info.getCameraCharacteristic(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
+                val supportsRaw = hwCaps?.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW) == true
+
+                val expState = boundCamera.cameraInfo.exposureState
+                val proCaps = ProHardwareCapabilities(
+                    isExposureCompSupported = expState.isExposureCompensationSupported,
+                    minEvIndex = expState.exposureCompensationRange.lower,
+                    maxEvIndex = expState.exposureCompensationRange.upper,
+                    evStep = expState.exposureCompensationStep.toFloat(),
+                    isIsoSupported = isoRange != null && isoRange.upper > isoRange.lower,
+                    minIso = isoRange?.lower ?: 100,
+                    maxIso = isoRange?.upper ?: 100,
+                    isShutterSpeedSupported = exposureRange != null && exposureRange.upper > exposureRange.lower,
+                    minExposureTimeNs = exposureRange?.lower ?: 0L,
+                    maxExposureTimeNs = exposureRange?.upper ?: 0L,
+                    isManualFocusSupported = minFocusDist > 0f,
+                    minFocusDistance = minFocusDist,
+                    supportedWhiteBalances = awbModes,
+                    isRawSupported = supportsRaw
+                )
+
                 val zoomState = boundCamera.cameraInfo.zoomState.value
                 val minZoom = zoomState?.minZoomRatio ?: 1f
                 val maxZoom = zoomState?.maxZoomRatio ?: 1f
@@ -173,9 +233,14 @@ class CameraController(private val context: Context) {
                         isZoomSupported = maxZoom > minZoom,
                         supportedVideoQualities = detectedQualities,
                         supportedVideoFps = detectedFps,
-                        isVideoStabilizationSupported = videoCaps.isStabilizationSupported
+                        isVideoStabilizationSupported = videoCaps.isStabilizationSupported,
+                        proCapabilities = proCaps
                     )
                 )
+
+                if (captureMode == CaptureMode.PRO) {
+                    applyProSettings(proSettings)
+                }
 
                 boundCamera.cameraInfo.zoomState.observe(lifecycleOwner) { state ->
                     if (state != null) {
@@ -189,6 +254,71 @@ class CameraController(private val context: Context) {
                 onError("Unable to start camera: ${e.localizedMessage ?: "Unknown error"}")
             }
         }, mainExecutor)
+    }
+
+    @OptIn(ExperimentalCamera2Interop::class)
+    fun applyProSettings(settings: ProManualSettings) {
+        val boundCamera = camera ?: return
+        try {
+            if (boundCamera.cameraInfo.exposureState.isExposureCompensationSupported &&
+                settings.manualIso == null &&
+                settings.manualShutterNs == null
+            ) {
+                val range = boundCamera.cameraInfo.exposureState.exposureCompensationRange
+                boundCamera.cameraControl.setExposureCompensationIndex(
+                    settings.evIndex.coerceIn(range.lower, range.upper)
+                )
+            }
+
+            val camera2Control = Camera2CameraControl.from(boundCamera.cameraControl)
+            val optionsBuilder = CaptureRequestOptions.Builder()
+
+            // Manual AE (ISO / Shutter) vs Auto AE
+            if (settings.manualIso != null || settings.manualShutterNs != null) {
+                optionsBuilder.setCaptureRequestOption(
+                    CaptureRequest.CONTROL_AE_MODE,
+                    CameraMetadata.CONTROL_AE_MODE_OFF
+                )
+                settings.manualIso?.let { iso ->
+                    optionsBuilder.setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY, iso)
+                }
+                settings.manualShutterNs?.let { shutter ->
+                    optionsBuilder.setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, shutter)
+                }
+            } else {
+                optionsBuilder.setCaptureRequestOption(
+                    CaptureRequest.CONTROL_AE_MODE,
+                    CameraMetadata.CONTROL_AE_MODE_ON
+                )
+            }
+
+            // Manual Focus vs Continuous Auto Focus
+            if (settings.manualFocusDistance != null) {
+                optionsBuilder.setCaptureRequestOption(
+                    CaptureRequest.CONTROL_AF_MODE,
+                    CameraMetadata.CONTROL_AF_MODE_OFF
+                )
+                optionsBuilder.setCaptureRequestOption(
+                    CaptureRequest.LENS_FOCUS_DISTANCE,
+                    settings.manualFocusDistance
+                )
+            } else {
+                optionsBuilder.setCaptureRequestOption(
+                    CaptureRequest.CONTROL_AF_MODE,
+                    CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+                )
+            }
+
+            // White Balance
+            optionsBuilder.setCaptureRequestOption(
+                CaptureRequest.CONTROL_AWB_MODE,
+                settings.whiteBalance.camera2Value
+            )
+
+            camera2Control.setCaptureRequestOptions(optionsBuilder.build())
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to apply Pro settings", e)
+        }
     }
 
     fun setFlashMode(flashOption: FlashOption) {
@@ -258,6 +388,28 @@ class CameraController(private val context: Context) {
         )
     }
 
+    fun captureRawDng(
+        proSettings: ProManualSettings,
+        onSaved: (Uri) -> Unit,
+        onError: (String) -> Unit,
+        onCompleteRebindNeeded: () -> Unit
+    ) {
+        val camId = activeCameraId
+        if (camId == null) {
+            onError("Active camera ID unavailable for RAW capture.")
+            return
+        }
+        // Temporarily unbind CameraX so Camera2 can capture RAW_SENSOR frame cleanly
+        cameraProvider?.unbindAll()
+        rawCaptureHelper.captureRawDng(
+            cameraId = camId,
+            proSettings = proSettings,
+            onSaved = { uri -> mainExecutor.execute { onSaved(uri) } },
+            onError = { err -> mainExecutor.execute { onError(err) } },
+            onComplete = { mainExecutor.execute { onCompleteRebindNeeded() } }
+        )
+    }
+
     @SuppressLint("MissingPermission")
     fun startVideoRecording(
         onStarted: (audioEnabled: Boolean) -> Unit,
@@ -289,19 +441,13 @@ class CameraController(private val context: Context) {
 
         activeRecording = pendingRecording.start(mainExecutor) { event ->
             when (event) {
-                is VideoRecordEvent.Start -> {
-                    onStarted(hasAudioPermission)
-                }
+                is VideoRecordEvent.Start -> onStarted(hasAudioPermission)
                 is VideoRecordEvent.Status -> {
                     val seconds = TimeUnit.NANOSECONDS.toSeconds(event.recordingStats.recordedDurationNanos)
                     onDurationUpdate(seconds)
                 }
-                is VideoRecordEvent.Pause -> {
-                    onPaused()
-                }
-                is VideoRecordEvent.Resume -> {
-                    onResumed()
-                }
+                is VideoRecordEvent.Pause -> onPaused()
+                is VideoRecordEvent.Resume -> onResumed()
                 is VideoRecordEvent.Finalize -> {
                     activeRecording = null
                     if (event.hasError()) {
