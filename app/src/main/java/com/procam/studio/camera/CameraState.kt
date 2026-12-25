@@ -1,7 +1,21 @@
 package com.procam.studio.camera
 
 import android.net.Uri
+import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
+import androidx.camera.video.Quality
+
+enum class CaptureMode(val label: String) {
+    PHOTO("PHOTO"),
+    VIDEO("VIDEO")
+}
+
+enum class CameraLens(val selector: CameraSelector) {
+    BACK(CameraSelector.DEFAULT_BACK_CAMERA),
+    FRONT(CameraSelector.DEFAULT_FRONT_CAMERA);
+
+    fun toggle(): CameraLens = if (this == BACK) FRONT else BACK
+}
 
 enum class FlashOption(val cameraXMode: Int, val label: String) {
     AUTO(ImageCapture.FLASH_MODE_AUTO, "AUTO"),
@@ -15,20 +29,66 @@ enum class FlashOption(val cameraXMode: Int, val label: String) {
     }
 }
 
+enum class VideoQualityOption(val quality: Quality, val label: String) {
+    UHD(Quality.UHD, "4K"),
+    FHD(Quality.FHD, "1080p"),
+    HD(Quality.HD, "720p"),
+    SD(Quality.SD, "480p");
+
+    companion object {
+        fun fromQuality(quality: Quality): VideoQualityOption? = when (quality) {
+            Quality.UHD -> UHD
+            Quality.FHD -> FHD
+            Quality.HD -> HD
+            Quality.SD -> SD
+            else -> null
+        }
+    }
+}
+
+enum class VideoFpsOption(val fps: Int, val label: String) {
+    FPS_30(30, "30fps"),
+    FPS_60(60, "60fps")
+}
+
+enum class RecordingState {
+    IDLE,
+    RECORDING,
+    PAUSED
+}
+
+data class LastCapturedMedia(
+    val uri: Uri,
+    val isVideo: Boolean
+)
+
 data class CameraHardwareCapabilities(
     val hasFlash: Boolean = false,
+    val hasBackCamera: Boolean = true,
+    val hasFrontCamera: Boolean = false,
     val minZoomRatio: Float = 1f,
     val maxZoomRatio: Float = 1f,
-    val isZoomSupported: Boolean = false
+    val isZoomSupported: Boolean = false,
+    val supportedVideoQualities: List<VideoQualityOption> = listOf(VideoQualityOption.FHD, VideoQualityOption.HD),
+    val supportedVideoFps: List<VideoFpsOption> = listOf(VideoFpsOption.FPS_30),
+    val isVideoStabilizationSupported: Boolean = false
 )
 
 data class CameraUiState(
+    val captureMode: CaptureMode = CaptureMode.PHOTO,
+    val cameraLens: CameraLens = CameraLens.BACK,
     val isCameraReady: Boolean = false,
     val isCapturing: Boolean = false,
     val flashOption: FlashOption = FlashOption.AUTO,
+    val isTorchEnabled: Boolean = false,
     val currentZoomRatio: Float = 1f,
+    val videoQuality: VideoQualityOption = VideoQualityOption.FHD,
+    val videoFps: VideoFpsOption = VideoFpsOption.FPS_30,
+    val isStabilizationEnabled: Boolean = false,
+    val recordingState: RecordingState = RecordingState.IDLE,
+    val recordingDurationSec: Long = 0L,
     val capabilities: CameraHardwareCapabilities = CameraHardwareCapabilities(),
-    val lastCapturedUri: Uri? = null,
+    val lastCapturedMedia: LastCapturedMedia? = null,
     val statusMessage: String? = null,
     val errorMessage: String? = null
 )
