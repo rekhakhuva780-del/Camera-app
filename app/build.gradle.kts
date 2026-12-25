@@ -12,8 +12,8 @@ android {
         applicationId = "com.procam.studio"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.0.0-stage7"
+        versionCode = 8
+        versionName = "1.0.0-stage8"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
