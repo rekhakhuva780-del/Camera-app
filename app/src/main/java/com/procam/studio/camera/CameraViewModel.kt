@@ -6,22 +6,31 @@ import androidx.camera.view.PreviewView
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 class CameraViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val controller = CameraController(application.applicationContext)
+    private val appContext = application.applicationContext
+    private val controller = CameraController(appContext)
 
     private val _uiState = MutableStateFlow(CameraUiState())
     val uiState: StateFlow<CameraUiState> = _uiState.asStateFlow()
 
     private var timerJob: Job? = null
+    private var timeLapseJob: Job? = null
+    private val timeLapseFrames = mutableListOf<File>()
+    private val panoramaFrames = mutableListOf<File>()
+
     private var lastLifecycleOwner: LifecycleOwner? = null
     private var lastPreviewView: PreviewView? = null
 
@@ -36,10 +45,12 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             cameraLens = current.cameraLens,
             flashOption = current.flashOption,
             torchEnabled = current.isTorchEnabled,
+            hdrEnabled = current.isHdrEnabled,
             aspectRatio = current.aspectRatio,
             videoQuality = current.videoQuality,
             videoFps = current.videoFps,
             stabilizationEnabled = current.isStabilizationEnabled,
+            macroFocusFraction = current.macroFocusFraction,
             proSettings = current.proSettings,
             onCapabilitiesDetected = { capabilities ->
                 _uiState.update { state ->
@@ -53,10 +64,17 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                     } else {
                         VideoFpsOption.FPS_30
                     }
+                    val adjustedMode = if (state.captureMode in capabilities.availableModes) {
+                        state.captureMode
+                    } else {
+                        CaptureMode.PHOTO
+                    }
                     state.copy(
+                        captureMode = adjustedMode,
                         capabilities = capabilities,
                         videoQuality = adjustedQuality,
                         videoFps = adjustedFps,
+                        isHdrEnabled = if (capabilities.isHdrSupported) state.isHdrEnabled else false,
                         isTorchEnabled = if (capabilities.hasFlash) state.isTorchEnabled else false,
                         isStabilizationEnabled = if (capabilities.isVideoStabilizationSupported) {
                             state.isStabilizationEnabled
@@ -86,32 +104,50 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun selectCaptureMode(mode: CaptureMode) {
-        if (_uiState.value.recordingState != RecordingState.IDLE) return
-        if (_uiState.value.captureMode == mode) return
+        val state = _uiState.value
+        if (state.recordingState != RecordingState.IDLE ||
+            state.isTimeLapseRunning ||
+            state.isPanoramaCapturing ||
+            state.isEncodingTimeLapse ||
+            state.isStitchingPanorama
+        ) return
+        if (state.captureMode == mode) return
+
         timerJob?.cancel()
-        if (mode != CaptureMode.VIDEO && _uiState.value.isTorchEnabled) {
+        val supportsTorchInMode = mode == CaptureMode.VIDEO || mode == CaptureMode.SLOW_MO || mode == CaptureMode.MACRO
+        if (!supportsTorchInMode && state.isTorchEnabled) {
             controller.setTorchEnabled(false)
         }
         _uiState.update {
             it.copy(
                 captureMode = mode,
                 countdownSeconds = 0,
-                isTorchEnabled = if (mode != CaptureMode.VIDEO) false else it.isTorchEnabled,
+                isTorchEnabled = if (supportsTorchInMode) it.isTorchEnabled else false,
                 isProPanelExpanded = if (mode == CaptureMode.PRO) true else it.isProPanelExpanded,
-                errorMessage = null
+                errorMessage = null,
+                statusMessage = when (mode) {
+                    CaptureMode.NIGHT -> if (it.capabilities.isNightExtensionSupported) "Night Mode (Hardware)" else "Night Mode (Low-Light)"
+                    CaptureMode.PORTRAIT -> "Portrait Bokeh Mode"
+                    CaptureMode.MACRO -> "Macro Close-Up Mode"
+                    CaptureMode.SLOW_MO -> "Slow Motion (${it.capabilities.maxSupportedFps}fps)"
+                    CaptureMode.TIME_LAPSE -> "Time Lapse (${it.timeLapseInterval.label})"
+                    CaptureMode.PANORAMA -> "Panorama: Tap shutter & pan right"
+                    else -> null
+                }
             )
         }
     }
 
     fun switchCamera() {
-        if (_uiState.value.recordingState != RecordingState.IDLE) {
-            _uiState.update { it.copy(statusMessage = "Stop recording to switch camera") }
+        val state = _uiState.value
+        if (state.recordingState != RecordingState.IDLE || state.isTimeLapseRunning || state.isPanoramaCapturing) {
+            _uiState.update { it.copy(statusMessage = "Stop active capture to switch camera") }
             return
         }
-        val caps = _uiState.value.capabilities
+        val caps = state.capabilities
         if (!(caps.hasBackCamera && caps.hasFrontCamera)) return
 
-        val nextLens = _uiState.value.cameraLens.toggle()
+        val nextLens = state.cameraLens.toggle()
         _uiState.update {
             it.copy(
                 cameraLens = nextLens,
@@ -120,6 +156,212 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 proSettings = ProManualSettings(),
                 statusMessage = if (nextLens == CameraLens.FRONT) "Front Camera" else "Back Camera"
             )
+        }
+    }
+
+    fun toggleHdr() {
+        if (!_uiState.value.capabilities.isHdrSupported) return
+        val next = !_uiState.value.isHdrEnabled
+        _uiState.update {
+            it.copy(isHdrEnabled = next, statusMessage = if (next) "HDR ON" else "HDR OFF")
+        }
+    }
+
+    fun setMacroFocusFraction(fraction: Float) {
+        val clamped = fraction.coerceIn(0.4f, 1f)
+        _uiState.update { it.copy(macroFocusFraction = clamped) }
+        val minDist = _uiState.value.capabilities.proCapabilities.minFocusDistance
+        if (minDist > 0f) {
+            controller.applyMacroFocus(minDist * clamped)
+        }
+    }
+
+    fun cycleTimeLapseInterval() {
+        if (_uiState.value.isTimeLapseRunning) return
+        val next = _uiState.value.timeLapseInterval.next()
+        _uiState.update {
+            it.copy(timeLapseInterval = next, statusMessage = "Interval: ${next.label}")
+        }
+    }
+
+    fun toggleTimeLapse() {
+        if (_uiState.value.isEncodingTimeLapse) return
+        if (_uiState.value.isTimeLapseRunning) {
+            stopAndEncodeTimeLapse()
+        } else {
+            startTimeLapse()
+        }
+    }
+
+    private fun startTimeLapse() {
+        if (!_uiState.value.isCameraReady) return
+        val cacheDir = File(appContext.cacheDir, "timelapse").apply {
+            if (exists()) deleteRecursively()
+            mkdirs()
+        }
+        timeLapseFrames.clear()
+        _uiState.update {
+            it.copy(
+                isTimeLapseRunning = true,
+                timeLapseFramesCaptured = 0,
+                errorMessage = null,
+                statusMessage = "Time Lapse started (${it.timeLapseInterval.label})"
+            )
+        }
+
+        timeLapseJob?.cancel()
+        timeLapseJob = viewModelScope.launch {
+            var index = 0
+            while (isActive && _uiState.value.isTimeLapseRunning) {
+                val frameFile = File(cacheDir, "tl_${index++}.jpg")
+                var frameDone = false
+                controller.capturePhotoToFile(
+                    outputFile = frameFile,
+                    onSaved = { saved ->
+                        timeLapseFrames.add(saved)
+                        _uiState.update { it.copy(timeLapseFramesCaptured = timeLapseFrames.size) }
+                        frameDone = true
+                    },
+                    onError = { frameDone = true }
+                )
+                while (!frameDone && isActive) {
+                    delay(50L)
+                }
+                delay(_uiState.value.timeLapseInterval.intervalSec * 1000L)
+            }
+        }
+    }
+
+    private fun stopAndEncodeTimeLapse() {
+        timeLapseJob?.cancel()
+        val captured = timeLapseFrames.toList()
+        _uiState.update { it.copy(isTimeLapseRunning = false) }
+
+        if (captured.size < 2) {
+            cleanupTempFiles(captured)
+            timeLapseFrames.clear()
+            _uiState.update {
+                it.copy(
+                    timeLapseFramesCaptured = 0,
+                    statusMessage = "Capture at least 2 frames for Time Lapse"
+                )
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isEncodingTimeLapse = true, statusMessage = "Encoding Time Lapse MP4...") }
+            val savedUri = withContext(Dispatchers.IO) {
+                val uri = TimeLapseEncoder.encodeFramesToMediaStore(appContext, captured, outputFps = 24)
+                cleanupTempFiles(captured)
+                uri
+            }
+            timeLapseFrames.clear()
+            _uiState.update {
+                it.copy(
+                    isEncodingTimeLapse = false,
+                    timeLapseFramesCaptured = 0,
+                    lastCapturedMedia = if (savedUri != null) LastCapturedMedia(savedUri, isVideo = true) else it.lastCapturedMedia,
+                    statusMessage = if (savedUri != null) "Time Lapse saved to Gallery" else null,
+                    errorMessage = if (savedUri == null) "Failed to encode Time Lapse video" else null
+                )
+            }
+        }
+    }
+
+    fun capturePanoramaFrame() {
+        val state = _uiState.value
+        if (!state.isCameraReady || state.isCapturing || state.isStitchingPanorama) return
+        if (panoramaFrames.size >= 6) {
+            finishPanorama()
+            return
+        }
+
+        val cacheDir = File(appContext.cacheDir, "panorama").apply {
+            if (!state.isPanoramaCapturing) {
+                if (exists()) deleteRecursively()
+                mkdirs()
+                panoramaFrames.clear()
+            } else if (!exists()) {
+                mkdirs()
+            }
+        }
+
+        val frameFile = File(cacheDir, "pano_${panoramaFrames.size}.jpg")
+        _uiState.update { it.copy(isCapturing = true, isPanoramaCapturing = true, errorMessage = null) }
+
+        controller.capturePhotoToFile(
+            outputFile = frameFile,
+            onSaved = { saved ->
+                panoramaFrames.add(saved)
+                val count = panoramaFrames.size
+                _uiState.update {
+                    it.copy(
+                        isCapturing = false,
+                        panoramaFrameCount = count,
+                        statusMessage = if (count >= 6) "Max 6 frames — stitching..." else "Frame $count/6 captured — pan right"
+                    )
+                }
+                if (count >= 6) {
+                    finishPanorama()
+                }
+            },
+            onError = { err ->
+                _uiState.update { it.copy(isCapturing = false, errorMessage = err) }
+            }
+        )
+    }
+
+    fun finishPanorama() {
+        if (_uiState.value.isStitchingPanorama) return
+        val frames = panoramaFrames.toList()
+        if (frames.size < 2) {
+            cancelPanorama()
+            _uiState.update { it.copy(statusMessage = "Capture at least 2 frames for Panorama") }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isPanoramaCapturing = false,
+                    isStitchingPanorama = true,
+                    statusMessage = "Stitching Panorama..."
+                )
+            }
+            val savedUri = withContext(Dispatchers.IO) {
+                val uri = PanoramaStitcher.stitchAndSave(appContext, frames)
+                cleanupTempFiles(frames)
+                uri
+            }
+            panoramaFrames.clear()
+            _uiState.update {
+                it.copy(
+                    isStitchingPanorama = false,
+                    panoramaFrameCount = 0,
+                    lastCapturedMedia = if (savedUri != null) LastCapturedMedia(savedUri, isVideo = false) else it.lastCapturedMedia,
+                    statusMessage = if (savedUri != null) "Panorama saved to Gallery" else null,
+                    errorMessage = if (savedUri == null) "Panorama stitching failed" else null
+                )
+            }
+        }
+    }
+
+    fun cancelPanorama() {
+        cleanupTempFiles(panoramaFrames.toList())
+        panoramaFrames.clear()
+        _uiState.update {
+            it.copy(
+                isPanoramaCapturing = false,
+                panoramaFrameCount = 0,
+                statusMessage = "Panorama cancelled"
+            )
+        }
+    }
+
+    private fun cleanupTempFiles(files: List<File>) {
+        files.forEach { file ->
+            try { if (file.exists()) file.delete() } catch (_: Exception) {}
         }
     }
 
@@ -135,10 +377,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         val next = !_uiState.value.isTorchEnabled
         controller.setTorchEnabled(next)
         _uiState.update {
-            it.copy(
-                isTorchEnabled = next,
-                statusMessage = if (next) "Torch ON" else "Torch OFF"
-            )
+            it.copy(isTorchEnabled = next, statusMessage = if (next) "Torch ON" else "Torch OFF")
         }
     }
 
@@ -187,11 +426,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setEvIndex(evIndex: Int) {
-        val updated = _uiState.value.proSettings.copy(
-            evIndex = evIndex,
-            manualIso = null,
-            manualShutterNs = null
-        )
+        val updated = _uiState.value.proSettings.copy(evIndex = evIndex, manualIso = null, manualShutterNs = null)
         _uiState.update { it.copy(proSettings = updated) }
         controller.applyProSettings(updated)
     }
@@ -279,11 +514,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun tapToFocus(previewView: PreviewView, x: Float, y: Float) {
-        if (_uiState.value.captureMode == CaptureMode.PRO &&
-            _uiState.value.proSettings.manualFocusDistance != null
-        ) {
-            return
-        }
+        val state = _uiState.value
+        if (state.captureMode == CaptureMode.MACRO) return
+        if (state.captureMode == CaptureMode.PRO && state.proSettings.manualFocusDistance != null) return
         controller.tapToFocus(previewView, x, y)
     }
 
@@ -291,7 +524,6 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         val state = _uiState.value
         if (state.isCapturing || state.isBurstCapturing || !state.isCameraReady) return
 
-        // Cancel active countdown if shutter tapped again
         if (state.countdownSeconds > 0) {
             timerJob?.cancel()
             _uiState.update { it.copy(countdownSeconds = 0, statusMessage = "Timer Cancelled") }
@@ -318,7 +550,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         val state = _uiState.value
         when {
             state.captureMode == CaptureMode.PRO && state.proSettings.isRawEnabled -> captureRawNow()
-            state.isBurstModeEnabled -> captureBurstNow()
+            state.isBurstModeEnabled && state.captureMode == CaptureMode.PHOTO -> captureBurstNow()
             else -> captureSinglePhotoNow()
         }
     }
@@ -363,9 +595,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                         done = true
                     }
                 )
-                while (!done) {
-                    delay(40L)
-                }
+                while (!done) delay(40L)
                 delay(120L)
             }
             _uiState.update {
@@ -435,7 +665,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                         recordingState = RecordingState.IDLE,
                         recordingDurationSec = 0L,
                         lastCapturedMedia = LastCapturedMedia(uri = uri, isVideo = true),
-                        statusMessage = "Video saved to Gallery"
+                        statusMessage = if (it.captureMode == CaptureMode.SLOW_MO) "Slow Motion saved to Gallery" else "Video saved to Gallery"
                     )
                 }
             },
@@ -470,6 +700,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     override fun onCleared() {
         super.onCleared()
         timerJob?.cancel()
+        timeLapseJob?.cancel()
         controller.release()
     }
 }
