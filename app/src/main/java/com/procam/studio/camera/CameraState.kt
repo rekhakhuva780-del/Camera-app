@@ -7,7 +7,8 @@ import androidx.camera.video.Quality
 
 enum class CaptureMode(val label: String) {
     PHOTO("PHOTO"),
-    VIDEO("VIDEO")
+    VIDEO("VIDEO"),
+    PRO("PRO")
 }
 
 enum class CameraLens(val selector: CameraSelector) {
@@ -71,7 +72,8 @@ data class CameraHardwareCapabilities(
     val isZoomSupported: Boolean = false,
     val supportedVideoQualities: List<VideoQualityOption> = listOf(VideoQualityOption.FHD, VideoQualityOption.HD),
     val supportedVideoFps: List<VideoFpsOption> = listOf(VideoFpsOption.FPS_30),
-    val isVideoStabilizationSupported: Boolean = false
+    val isVideoStabilizationSupported: Boolean = false,
+    val proCapabilities: ProHardwareCapabilities = ProHardwareCapabilities()
 )
 
 data class CameraUiState(
@@ -87,6 +89,16 @@ data class CameraUiState(
     val isStabilizationEnabled: Boolean = false,
     val recordingState: RecordingState = RecordingState.IDLE,
     val recordingDurationSec: Long = 0L,
+    val timerOption: TimerOption = TimerOption.OFF,
+    val countdownSeconds: Int = 0,
+    val gridMode: GridMode = GridMode.OFF,
+    val isLevelEnabled: Boolean = false,
+    val aspectRatio: AspectRatioOption = AspectRatioOption.RATIO_4_3,
+    val isBurstModeEnabled: Boolean = false,
+    val isBurstCapturing: Boolean = false,
+    val proSettings: ProManualSettings = ProManualSettings(),
+    val selectedProTab: ProControlTab = ProControlTab.EV,
+    val isProPanelExpanded: Boolean = true,
     val capabilities: CameraHardwareCapabilities = CameraHardwareCapabilities(),
     val lastCapturedMedia: LastCapturedMedia? = null,
     val statusMessage: String? = null,
