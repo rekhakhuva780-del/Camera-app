@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Straighten
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
@@ -62,6 +63,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -92,10 +94,12 @@ import com.procam.studio.camera.FlashOption
 import com.procam.studio.camera.GridMode
 import com.procam.studio.camera.RecordingState
 import com.procam.studio.camera.TimerOption
+import com.procam.studio.settings.SettingsRepository
 import com.procam.studio.ui.theme.CameraBlack
 import com.procam.studio.ui.theme.OverlayScrim
 import com.procam.studio.ui.theme.ProAmber
 import com.procam.studio.ui.theme.ProRed
+import com.procam.studio.util.ShutterEvents
 import com.procam.studio.util.rememberDeviceRollDegrees
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -103,11 +107,13 @@ import java.util.Locale
 @Composable
 fun CameraScreen(
     viewModel: CameraViewModel,
-    onOpenGallery: () -> Unit
+    onOpenGallery: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
+    val appSettings by remember { SettingsRepository.getInstance(context) }.settings.collectAsState()
     val rollDegrees by rememberDeviceRollDegrees(enabled = uiState.isLevelEnabled)
 
     val previewView = remember {
@@ -126,6 +132,48 @@ fun CameraScreen(
         viewModel.toggleVideoRecording()
     }
 
+    fun performShutterAction() {
+        val state = viewModel.uiState.value
+        if (!state.isCameraReady || state.isCapturing || state.isBurstCapturing ||
+            state.isEncodingTimeLapse || state.isStitchingPanorama
+        ) return
+
+        when (state.captureMode) {
+            CaptureMode.VIDEO, CaptureMode.SLOW_MO -> {
+                if (state.recordingState == RecordingState.IDLE) {
+                    val hasAudio = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.RECORD_AUDIO
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (hasAudio) {
+                        viewModel.toggleVideoRecording()
+                    } else {
+                        audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                } else {
+                    viewModel.toggleVideoRecording()
+                }
+            }
+            CaptureMode.TIME_LAPSE -> viewModel.toggleTimeLapse()
+            CaptureMode.PANORAMA -> viewModel.capturePanoramaFrame()
+            else -> viewModel.triggerStillCapture()
+        }
+    }
+
+    // Track active camera screen for Volume Button Shutter
+    DisposableEffect(Unit) {
+        ShutterEvents.isCameraScreenActive = true
+        onDispose {
+            ShutterEvents.isCameraScreenActive = false
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        ShutterEvents.volumeShutterClicks.collect {
+            performShutterAction()
+        }
+    }
+
     val isVideoFamily = uiState.captureMode == CaptureMode.VIDEO || uiState.captureMode == CaptureMode.SLOW_MO
     val isBusySession = uiState.recordingState != RecordingState.IDLE ||
         uiState.isTimeLapseRunning ||
@@ -139,7 +187,8 @@ fun CameraScreen(
         uiState.aspectRatio,
         uiState.videoQuality,
         uiState.videoFps,
-        uiState.isStabilizationEnabled
+        uiState.isStabilizationEnabled,
+        appSettings.imageQuality
     ) {
         if (!isBusySession) {
             viewModel.bindCamera(lifecycleOwner, previewView)
@@ -219,7 +268,6 @@ fun CameraScreen(
                 LevelIndicatorOverlay(rollDegrees = rollDegrees)
             }
 
-            // Panorama Horizontal Guide Line
             if (uiState.captureMode == CaptureMode.PANORAMA) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val cy = size.height / 2f
@@ -246,7 +294,6 @@ fun CameraScreen(
 
         TimerCountdownOverlay(secondsRemaining = uiState.countdownSeconds)
 
-        // Encoding / Stitching Progress Overlay
         if (uiState.isEncodingTimeLapse || uiState.isStitchingPanorama) {
             Box(
                 modifier = Modifier
@@ -285,7 +332,7 @@ fun CameraScreen(
                 .align(Alignment.TopCenter)
                 .background(OverlayScrim)
                 .statusBarsPadding()
-                .padding(horizontal = 10.dp, vertical = 6.dp),
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -297,10 +344,7 @@ fun CameraScreen(
                     )
                 }
                 uiState.isTimeLapseRunning -> {
-                    Surface(
-                        color = ProRed,
-                        shape = RoundedCornerShape(16.dp)
-                    ) {
+                    Surface(color = ProRed, shape = RoundedCornerShape(16.dp)) {
                         Text(
                             text = "TLAPSE • ${uiState.timeLapseFramesCaptured} frames",
                             color = Color.White,
@@ -311,10 +355,7 @@ fun CameraScreen(
                     }
                 }
                 uiState.isPanoramaCapturing -> {
-                    Surface(
-                        color = ProAmber,
-                        shape = RoundedCornerShape(16.dp)
-                    ) {
+                    Surface(color = ProAmber, shape = RoundedCornerShape(16.dp)) {
                         Text(
                             text = "PANO • ${uiState.panoramaFrameCount} / 6 frames",
                             color = CameraBlack,
@@ -327,7 +368,7 @@ fun CameraScreen(
                 else -> {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        horizontalArrangement = Arrangement.spacedBy(0.dp)
                     ) {
                         IconButton(onClick = { viewModel.cycleGridMode() }) {
                             Icon(
@@ -380,7 +421,7 @@ fun CameraScreen(
 
                         if (uiState.captureMode == CaptureMode.TIME_LAPSE) {
                             TopControlPill(
-                                text = "Interval: ${uiState.timeLapseInterval.label}",
+                                text = uiState.timeLapseInterval.label,
                                 isActive = true,
                                 onClick = { viewModel.cycleTimeLapseInterval() }
                             )
@@ -391,7 +432,7 @@ fun CameraScreen(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 if (uiState.captureMode == CaptureMode.PRO) {
                     IconButton(onClick = { viewModel.toggleProPanel() }) {
@@ -437,7 +478,6 @@ fun CameraScreen(
                     )
                 }
 
-                // Flash or Torch
                 if (uiState.capabilities.hasFlash) {
                     val useTorchControl = isVideoFamily || uiState.captureMode == CaptureMode.MACRO
                     if (useTorchControl) {
@@ -461,6 +501,16 @@ fun CameraScreen(
                                 tint = if (uiState.flashOption == FlashOption.ON) ProAmber else Color.White
                             )
                         }
+                    }
+                }
+
+                if (!isBusySession) {
+                    IconButton(onClick = onOpenSettings) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = "Settings",
+                            tint = Color.White
+                        )
                     }
                 }
             }
@@ -499,7 +549,6 @@ fun CameraScreen(
                 .navigationBarsPadding(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // PRO Mode Expandable Panel
             AnimatedVisibility(
                 visible = uiState.captureMode == CaptureMode.PRO && uiState.isProPanelExpanded
             ) {
@@ -518,7 +567,6 @@ fun CameraScreen(
                 )
             }
 
-            // MACRO Mode Close-Up Focus Fine-Tuner
             AnimatedVisibility(visible = uiState.captureMode == CaptureMode.MACRO) {
                 Row(
                     modifier = Modifier
@@ -560,7 +608,6 @@ fun CameraScreen(
                 Spacer(modifier = Modifier.height(10.dp))
             }
 
-            // Scrollable Hardware-Aware Mode Selector
             if (!isBusySession) {
                 Row(
                     modifier = Modifier
@@ -604,7 +651,6 @@ fun CameraScreen(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Main Action Row
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -613,7 +659,6 @@ fun CameraScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                // Left Control: Pause/Resume (Video), Cancel (Pano), or Gallery Thumbnail
                 when {
                     isRecordingActive -> {
                         Box(
@@ -689,7 +734,7 @@ fun CameraScreen(
                     }
                 }
 
-                // Center Shutter / Record / TimeLapse / Panorama Button
+                // Center Shutter Button
                 val shutterScale by animateFloatAsState(
                     targetValue = if (uiState.isCapturing) 0.88f else 1f,
                     label = "shutter_scale"
@@ -708,34 +753,7 @@ fun CameraScreen(
                             shape = CircleShape
                         )
                         .padding(6.dp)
-                        .clickable(
-                            enabled = uiState.isCameraReady &&
-                                !uiState.isCapturing &&
-                                !uiState.isBurstCapturing &&
-                                !uiState.isEncodingTimeLapse &&
-                                !uiState.isStitchingPanorama
-                        ) {
-                            when (uiState.captureMode) {
-                                CaptureMode.VIDEO, CaptureMode.SLOW_MO -> {
-                                    if (uiState.recordingState == RecordingState.IDLE) {
-                                        val hasAudio = ContextCompat.checkSelfPermission(
-                                            context,
-                                            Manifest.permission.RECORD_AUDIO
-                                        ) == PackageManager.PERMISSION_GRANTED
-                                        if (hasAudio) {
-                                            viewModel.toggleVideoRecording()
-                                        } else {
-                                            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                        }
-                                    } else {
-                                        viewModel.toggleVideoRecording()
-                                    }
-                                }
-                                CaptureMode.TIME_LAPSE -> viewModel.toggleTimeLapse()
-                                CaptureMode.PANORAMA -> viewModel.capturePanoramaFrame()
-                                else -> viewModel.triggerStillCapture()
-                            }
-                        },
+                        .clickable { performShutterAction() },
                     contentAlignment = Alignment.Center
                 ) {
                     if (!isRedButton) {
@@ -755,7 +773,6 @@ fun CameraScreen(
                     }
                 }
 
-                // Right Control: Finish Panorama (✓) OR Switch Camera
                 val canSwitchLens = uiState.capabilities.hasBackCamera && uiState.capabilities.hasFrontCamera
                 when {
                     uiState.isPanoramaCapturing && uiState.panoramaFrameCount >= 2 -> {
