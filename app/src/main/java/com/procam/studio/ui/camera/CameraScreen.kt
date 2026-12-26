@@ -271,7 +271,11 @@ fun CameraScreen(
 
             // Live Funny Overlay (Frames, Props, Mirror Line, Distortion Guide)
             if (uiState.captureMode == CaptureMode.FUNNY) {
-                FunnyViewfinderOverlay(effect = uiState.funnyEffect)
+                FunnyViewfinderOverlay(
+                    effect = uiState.funnyEffect,
+                    memeTopText = uiState.memeTopText,
+                    memeBottomText = uiState.memeBottomText
+                )
             }
 
             if (uiState.captureMode == CaptureMode.PANORAMA) {
