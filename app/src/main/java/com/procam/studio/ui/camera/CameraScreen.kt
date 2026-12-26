@@ -571,8 +571,11 @@ fun CameraScreen(
                 FunnyEffectsBar(
                     selectedEffect = uiState.funnyEffect,
                     intensity = uiState.funnyIntensity,
+                    memeTopText = uiState.memeTopText,
+                    memeBottomText = uiState.memeBottomText,
                     onSelectEffect = { viewModel.selectFunnyEffect(it) },
-                    onIntensityChange = { viewModel.setFunnyIntensity(it) }
+                    onIntensityChange = { viewModel.setFunnyIntensity(it) },
+                    onUpdateMemeText = { top, bottom -> viewModel.setMemeText(top, bottom) }
                 )
             }
 
