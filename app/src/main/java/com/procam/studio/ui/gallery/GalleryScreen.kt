@@ -166,13 +166,22 @@ fun GalleryScreen(
                 }
             }
 
-            if (hasMediaPermission) {
-                IconButton(onClick = { viewModel.refresh() }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onOpenCollage) {
                     Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "Refresh Gallery",
+                        imageVector = Icons.Rounded.GridView,
+                        contentDescription = "Photo Collage Maker",
                         tint = ProAmber
                     )
+                }
+                if (hasMediaPermission) {
+                    IconButton(onClick = { viewModel.refresh() }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Refresh Gallery",
+                            tint = Color.White
+                        )
+                    }
                 }
             }
         }
