@@ -140,6 +140,8 @@ data class CameraUiState(
     val isBurstCapturing: Boolean = false,
     val funnyEffect: FunnyEffect = FunnyEffect.BULGE,
     val funnyIntensity: Float = 0.65f,
+    val memeTopText: String = "WHEN CAMERA OPENS...",
+    val memeBottomText: String = "ME LOOKING LIKE THIS",
     val macroFocusFraction: Float = 0.85f,
     val timeLapseInterval: TimeLapseInterval = TimeLapseInterval.SEC_2,
     val isTimeLapseRunning: Boolean = false,
