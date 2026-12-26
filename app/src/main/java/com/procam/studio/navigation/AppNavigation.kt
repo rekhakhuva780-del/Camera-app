@@ -13,6 +13,7 @@ import com.procam.studio.gallery.GalleryViewModel
 import com.procam.studio.permissions.CameraPermissionGate
 import com.procam.studio.scanner.ScannerViewModel
 import com.procam.studio.ui.camera.CameraScreen
+import com.procam.studio.ui.collage.CollageMakerScreen
 import com.procam.studio.ui.editor.PhotoEditorScreen
 import com.procam.studio.ui.gallery.GalleryScreen
 import com.procam.studio.ui.gallery.MediaViewerScreen
@@ -24,6 +25,7 @@ import com.procam.studio.ui.settings.SettingsScreen
 object Routes {
     const val CAMERA = "camera"
     const val GALLERY = "gallery"
+    const val COLLAGE = "collage"
     const val SETTINGS = "settings"
     const val VIEWER = "viewer/{uri}/{isVideo}"
     const val EDITOR = "editor/{uri}"
@@ -73,6 +75,21 @@ fun AppNavigation() {
                 onBack = { navController.popBackStack() },
                 onOpenMedia = { item ->
                     navController.navigate(Routes.viewer(item.uri, item.isVideo))
+                },
+                onOpenCollage = {
+                    navController.navigate(Routes.COLLAGE)
+                }
+            )
+        }
+
+        composable(Routes.COLLAGE) {
+            CollageMakerScreen(
+                onBack = { navController.popBackStack() },
+                onSaved = { savedUri ->
+                    galleryViewModel.refresh()
+                    navController.navigate(Routes.viewer(savedUri, false)) {
+                        popUpTo(Routes.GALLERY)
+                    }
                 }
             )
         }
@@ -118,7 +135,6 @@ fun AppNavigation() {
             }
         }
 
-        // Dedicated Document Scanner Flow
         composable(Routes.SCANNER_CAMERA) {
             CameraPermissionGate {
                 DocumentScannerCameraScreen(
