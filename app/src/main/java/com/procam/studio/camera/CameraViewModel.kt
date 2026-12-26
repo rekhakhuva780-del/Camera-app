@@ -144,6 +144,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 isProPanelExpanded = if (mode == CaptureMode.PRO) true else it.isProPanelExpanded,
                 errorMessage = null,
                 statusMessage = when (mode) {
+                    CaptureMode.FUNNY -> "Funny Photo: ${it.funnyEffect.label}"
                     CaptureMode.NIGHT -> if (it.capabilities.isNightExtensionSupported) "Night Mode (Hardware)" else "Night Mode (Low-Light)"
                     CaptureMode.PORTRAIT -> "Portrait Bokeh Mode"
                     CaptureMode.MACRO -> "Macro Close-Up Mode"
@@ -154,6 +155,16 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 }
             )
         }
+    }
+
+    fun selectFunnyEffect(effect: FunnyEffect) {
+        _uiState.update {
+            it.copy(funnyEffect = effect, statusMessage = "Funny Effect: ${effect.label}")
+        }
+    }
+
+    fun setFunnyIntensity(intensity: Float) {
+        _uiState.update { it.copy(funnyIntensity = intensity.coerceIn(0.25f, 1f)) }
     }
 
     fun switchCamera() {
@@ -567,10 +578,48 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     private fun executeCaptureNow() {
         val state = _uiState.value
         when {
+            state.captureMode == CaptureMode.FUNNY -> captureFunnyPhotoNow()
             state.captureMode == CaptureMode.PRO && state.proSettings.isRawEnabled -> captureRawNow()
             state.isBurstModeEnabled && state.captureMode == CaptureMode.PHOTO -> captureBurstNow()
             else -> captureSinglePhotoNow()
         }
+    }
+
+    private fun captureFunnyPhotoNow() {
+        val state = _uiState.value
+        val appSettings = settingsRepo.settings.value
+        soundPlayer.playShutter(appSettings.shutterSoundEnabled)
+        _uiState.update { it.copy(isCapturing = true, statusMessage = "Applying ${state.funnyEffect.label}...", errorMessage = null) }
+
+        val tempFile = File(appContext.cacheDir, "funny_raw_${System.currentTimeMillis()}.jpg")
+        controller.capturePhotoToFile(
+            outputFile = tempFile,
+            onSaved = { capturedFile ->
+                viewModelScope.launch {
+                    val savedUri = withContext(Dispatchers.IO) {
+                        FunnyPhotoProcessor.applyFunnyEffectAndSave(
+                            context = appContext,
+                            tempPhotoFile = capturedFile,
+                            effect = state.funnyEffect,
+                            intensity = state.funnyIntensity,
+                            isFrontCamera = state.cameraLens == CameraLens.FRONT,
+                            appSettings = appSettings
+                        )
+                    }
+                    _uiState.update {
+                        it.copy(
+                            isCapturing = false,
+                            lastCapturedMedia = if (savedUri != null) LastCapturedMedia(savedUri, isVideo = false) else it.lastCapturedMedia,
+                            statusMessage = if (savedUri != null) "Funny Photo saved!" else null,
+                            errorMessage = if (savedUri == null) "Failed to apply Funny effect" else null
+                        )
+                    }
+                }
+            },
+            onError = { err ->
+                _uiState.update { it.copy(isCapturing = false, errorMessage = err) }
+            }
+        )
     }
 
     private fun captureSinglePhotoNow() {
