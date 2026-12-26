@@ -75,6 +75,7 @@ import com.procam.studio.ui.theme.SurfaceDark
 import com.procam.studio.ui.theme.TextSecondary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import androidx.compose.material.icons.rounded.GridView
 
 private fun getMediaReadPermissions(): Array<String> {
     return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -91,7 +92,8 @@ private fun getMediaReadPermissions(): Array<String> {
 fun GalleryScreen(
     viewModel: GalleryViewModel,
     onBack: () -> Unit,
-    onOpenMedia: (GalleryMediaItem) -> Unit
+    onOpenMedia: (GalleryMediaItem) -> Unit,
+    onOpenCollage: () -> Unit
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsState()
