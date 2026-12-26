@@ -269,6 +269,11 @@ fun CameraScreen(
                 LevelIndicatorOverlay(rollDegrees = rollDegrees)
             }
 
+            // Live Funny Overlay (Frames, Props, Mirror Line, Distortion Guide)
+            if (uiState.captureMode == CaptureMode.FUNNY) {
+                FunnyViewfinderOverlay(effect = uiState.funnyEffect)
+            }
+
             if (uiState.captureMode == CaptureMode.PANORAMA) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val cy = size.height / 2f
@@ -505,7 +510,6 @@ fun CameraScreen(
                     }
                 }
 
-                // Dedicated Document Scanner Launcher
                 if (!isBusySession) {
                     IconButton(onClick = onOpenDocScanner) {
                         Icon(
@@ -558,6 +562,16 @@ fun CameraScreen(
                 .navigationBarsPadding(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            // Funny Photo Effects Bar
+            AnimatedVisibility(visible = uiState.captureMode == CaptureMode.FUNNY) {
+                FunnyEffectsBar(
+                    selectedEffect = uiState.funnyEffect,
+                    intensity = uiState.funnyIntensity,
+                    onSelectEffect = { viewModel.selectFunnyEffect(it) },
+                    onIntensityChange = { viewModel.setFunnyIntensity(it) }
+                )
+            }
+
             AnimatedVisibility(
                 visible = uiState.captureMode == CaptureMode.PRO && uiState.isProPanelExpanded
             ) {
@@ -758,7 +772,10 @@ fun CameraScreen(
                         .clip(CircleShape)
                         .border(
                             width = 4.dp,
-                            color = if (uiState.captureMode == CaptureMode.PRO || uiState.captureMode == CaptureMode.PANORAMA) ProAmber else Color.White,
+                            color = if (uiState.captureMode == CaptureMode.PRO ||
+                                uiState.captureMode == CaptureMode.PANORAMA ||
+                                uiState.captureMode == CaptureMode.FUNNY
+                            ) ProAmber else Color.White,
                             shape = CircleShape
                         )
                         .padding(6.dp)
