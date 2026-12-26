@@ -59,12 +59,20 @@ object FunnyPhotoProcessor {
         effect: FunnyEffect,
         intensity: Float,
         isFrontCamera: Boolean,
-        appSettings: AppSettings
+        appSettings: AppSettings,
+        memeTopText: String = "WHEN CAMERA OPENS...",
+        memeBottomText: String = "ME LOOKING LIKE THIS"
     ): Uri? {
         return try {
             val source = decodeOrientedBitmap(tempPhotoFile, maxDim = 1800, mirrorHorizontal = isFrontCamera)
                 ?: return null
-            val processed = applyEffect(source, effect, intensity.coerceIn(0.25f, 1f))
+            val processed = applyEffect(
+                source = source,
+                effect = effect,
+                intensity = intensity.coerceIn(0.25f, 1f),
+                memeTopText = memeTopText,
+                memeBottomText = memeBottomText
+            )
             if (processed != source) source.recycle()
 
             val savedUri = saveFunnyBitmap(context, processed, appSettings)
@@ -77,7 +85,13 @@ object FunnyPhotoProcessor {
         }
     }
 
-    private fun applyEffect(source: Bitmap, effect: FunnyEffect, intensity: Float): Bitmap {
+    private fun applyEffect(
+        source: Bitmap,
+        effect: FunnyEffect,
+        intensity: Float,
+        memeTopText: String,
+        memeBottomText: String
+    ): Bitmap {
         return when (effect) {
             FunnyEffect.BULGE -> applyRadialWarp(source, isBulge = true, strength = intensity)
             FunnyEffect.PINCH -> applyRadialWarp(source, isBulge = false, strength = intensity)
@@ -91,7 +105,7 @@ object FunnyPhotoProcessor {
             FunnyEffect.COMIC -> applyComicPoster(source)
             FunnyEffect.THUG_LIFE -> drawThugLife(source)
             FunnyEffect.BREAKING_NEWS -> drawBreakingNews(source)
-            FunnyEffect.MEME -> drawMemeTemplate(source)
+            FunnyEffect.MEME -> drawMemeTemplate(source, memeTopText, memeBottomText)
             FunnyEffect.WANTED -> drawWantedFrame(source)
             FunnyEffect.JAIL -> drawJailBars(source)
             FunnyEffect.PARTY -> drawPartyProps(source)
@@ -367,22 +381,18 @@ object FunnyPhotoProcessor {
         val blackPaint = Paint().apply { color = Color.BLACK }
         val whitePaint = Paint().apply { color = Color.WHITE }
 
-        // 8-bit Pixel Sunglasses
         val startX = cx - unit * 7f
         val startY = cy - unit * 1.5f
         canvas.drawRect(startX, startY, startX + unit * 14f, startY + unit, blackPaint)
-        // Left & Right pixel lenses
         canvas.drawRect(startX + unit, startY + unit, startX + unit * 6f, startY + unit * 3f, blackPaint)
         canvas.drawRect(startX + unit * 8f, startY + unit, startX + unit * 13f, startY + unit * 3f, blackPaint)
         canvas.drawRect(startX + unit * 2f, startY + unit * 3f, startX + unit * 5f, startY + unit * 4f, blackPaint)
         canvas.drawRect(startX + unit * 9f, startY + unit * 3f, startX + unit * 12f, startY + unit * 4f, blackPaint)
-        // Pixel shine blocks
         canvas.drawRect(startX + unit * 2f, startY + unit, startX + unit * 3f, startY + unit * 2f, whitePaint)
         canvas.drawRect(startX + unit * 3f, startY + unit * 2f, startX + unit * 4f, startY + unit * 3f, whitePaint)
         canvas.drawRect(startX + unit * 9f, startY + unit, startX + unit * 10f, startY + unit * 2f, whitePaint)
         canvas.drawRect(startX + unit * 10f, startY + unit * 2f, startX + unit * 11f, startY + unit * 3f, whitePaint)
 
-        // THUG LIFE Bold Stamp at Bottom
         val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.BLACK
             textAlign = Paint.Align.CENTER
@@ -406,7 +416,6 @@ object FunnyPhotoProcessor {
         val w = out.width.toFloat()
         val h = out.height.toFloat()
 
-        // Top-left LIVE Badge
         val liveRect = RectF(w * 0.05f, h * 0.05f, w * 0.28f, h * 0.11f)
         canvas.drawRoundRect(liveRect, 14f, 14f, Paint().apply { color = Color.rgb(220, 24, 24) })
         val liveText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -417,7 +426,6 @@ object FunnyPhotoProcessor {
         }
         canvas.drawText("● LIVE", liveRect.centerX(), liveRect.centerY() + liveText.textSize * 0.35f, liveText)
 
-        // Bottom Red News Ticker
         val bannerTop = h * 0.77f
         val bannerH = h * 0.08f
         canvas.drawRect(0f, bannerTop, w, bannerTop + bannerH, Paint().apply { color = Color.rgb(210, 18, 18) })
@@ -439,33 +447,41 @@ object FunnyPhotoProcessor {
         return out
     }
 
-    private fun drawMemeTemplate(source: Bitmap): Bitmap {
+    private fun drawMemeTemplate(source: Bitmap, topTextRaw: String, bottomTextRaw: String): Bitmap {
         val out = source.copy(Bitmap.Config.ARGB_8888, true)
         val canvas = Canvas(out)
         val w = out.width.toFloat()
         val h = out.height.toFloat()
-        val textSize = min(w, h) * 0.088f
 
-        val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.BLACK
-            textAlign = Paint.Align.CENTER
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-            this.textSize = textSize
-            style = Paint.Style.STROKE
-            strokeWidth = textSize * 0.16f
+        fun drawAutoFitMemeLine(text: String, yPos: Float) {
+            val cleaned = text.trim()
+            if (cleaned.isEmpty()) return
+            var size = min(w, h) * 0.092f
+            val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.BLACK
+                textAlign = Paint.Align.CENTER
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                textSize = size
+                style = Paint.Style.STROKE
+            }
+            // Auto-shrink font if text is long so Hindi/English lines never clip
+            val maxTextWidth = w * 0.9f
+            while (outline.measureText(cleaned) > maxTextWidth && size > min(w, h) * 0.036f) {
+                size *= 0.92f
+                outline.textSize = size
+            }
+            outline.strokeWidth = size * 0.16f
+
+            val fill = Paint(outline).apply {
+                color = Color.WHITE
+                style = Paint.Style.FILL
+            }
+            canvas.drawText(cleaned, w / 2f, yPos, outline)
+            canvas.drawText(cleaned, w / 2f, yPos, fill)
         }
-        val fill = Paint(outline).apply {
-            color = Color.WHITE
-            style = Paint.Style.FILL
-        }
 
-        val topText = "WHEN CAMERA OPENS..."
-        val bottomText = "ME LOOKING LIKE THIS"
-
-        canvas.drawText(topText, w / 2f, h * 0.13f, outline)
-        canvas.drawText(topText, w / 2f, h * 0.13f, fill)
-        canvas.drawText(bottomText, w / 2f, h * 0.91f, outline)
-        canvas.drawText(bottomText, w / 2f, h * 0.91f, fill)
+        drawAutoFitMemeLine(topTextRaw, h * 0.13f)
+        drawAutoFitMemeLine(bottomTextRaw, h * 0.91f)
         return out
     }
 
