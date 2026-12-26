@@ -613,9 +613,11 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                             effect = state.funnyEffect,
                             intensity = state.funnyIntensity,
                             isFrontCamera = state.cameraLens == CameraLens.FRONT,
-                            appSettings = appSettings
+                            appSettings = appSettings,
+                            memeTopText = state.memeTopText,
+                            memeBottomText = state.memeBottomText
                         )
-                    }
+                        
                     _uiState.update {
                         it.copy(
                             isCapturing = false,
