@@ -14,13 +14,24 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,6 +44,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.procam.studio.camera.FunnyEffect
@@ -45,6 +57,8 @@ import kotlin.math.roundToInt
 @Composable
 fun FunnyViewfinderOverlay(
     effect: FunnyEffect,
+    memeTopText: String,
+    memeBottomText: String,
     modifier: Modifier = Modifier
 ) {
     Box(modifier = modifier.fillMaxSize()) {
@@ -117,28 +131,34 @@ fun FunnyViewfinderOverlay(
             }
 
             FunnyEffect.MEME -> {
-                Text(
-                    text = "WHEN CAMERA OPENS...",
-                    color = Color.White,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 74.dp)
-                        .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
-                        .padding(horizontal = 12.dp, vertical = 4.dp)
-                )
-                Text(
-                    text = "ME LOOKING LIKE THIS",
-                    color = Color.White,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 26.dp)
-                        .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
-                        .padding(horizontal = 12.dp, vertical = 4.dp)
-                )
+                if (memeTopText.isNotBlank()) {
+                    Text(
+                        text = memeTopText,
+                        color = Color.White,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 74.dp, start = 16.dp, end = 16.dp)
+                            .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
+                }
+                if (memeBottomText.isNotBlank()) {
+                    Text(
+                        text = memeBottomText,
+                        color = Color.White,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 26.dp, start = 16.dp, end = 16.dp)
+                            .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
+                }
             }
 
             FunnyEffect.BIG_EYES -> {
@@ -281,10 +301,17 @@ fun FunnyViewfinderOverlay(
 fun FunnyEffectsBar(
     selectedEffect: FunnyEffect,
     intensity: Float,
+    memeTopText: String,
+    memeBottomText: String,
     onSelectEffect: (FunnyEffect) -> Unit,
     onIntensityChange: (Float) -> Unit,
+    onUpdateMemeText: (String, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var showMemeDialog by remember { mutableStateOf(false) }
+    var draftTop by remember(memeTopText) { mutableStateOf(memeTopText) }
+    var draftBottom by remember(memeBottomText) { mutableStateOf(memeBottomText) }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -320,6 +347,43 @@ fun FunnyEffectsBar(
             Spacer(modifier = Modifier.height(4.dp))
         }
 
+        if (selectedEffect == FunnyEffect.MEME) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(ProAmber)
+                        .clickable {
+                            draftTop = memeTopText
+                            draftBottom = memeBottomText
+                            showMemeDialog = true
+                        }
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Edit,
+                        contentDescription = "Edit Meme Text",
+                        tint = CameraBlack,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Apna Meme Text Likhein",
+                        color = CameraBlack,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+        }
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -351,5 +415,45 @@ fun FunnyEffectsBar(
                 }
             }
         }
+    }
+
+    if (showMemeDialog) {
+        AlertDialog(
+            onDismissRequest = { showMemeDialog = false },
+            title = { Text("Custom Meme Text") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = draftTop,
+                        onValueChange = { draftTop = it },
+                        label = { Text("Top Text (Hindi / English)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = draftBottom,
+                        onValueChange = { draftBottom = it },
+                        label = { Text("Bottom Text (Hindi / English)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onUpdateMemeText(draftTop, draftBottom)
+                        showMemeDialog = false
+                    }
+                ) {
+                    Text("Apply", color = ProAmber, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showMemeDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
