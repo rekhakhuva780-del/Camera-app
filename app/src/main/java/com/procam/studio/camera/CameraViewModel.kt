@@ -167,6 +167,16 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(funnyIntensity = intensity.coerceIn(0.25f, 1f)) }
     }
 
+    fun setMemeText(topText: String, bottomText: String) {
+        _uiState.update {
+            it.copy(
+                memeTopText = topText,
+                memeBottomText = bottomText,
+                statusMessage = "Meme text updated"
+            )
+        }
+    }
+
     fun switchCamera() {
         val state = _uiState.value
         if (state.recordingState != RecordingState.IDLE || state.isTimeLapseRunning || state.isPanoramaCapturing) {
