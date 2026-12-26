@@ -8,6 +8,7 @@ import androidx.camera.video.Quality
 enum class CaptureMode(val label: String) {
     PHOTO("PHOTO"),
     VIDEO("VIDEO"),
+    FUNNY("FUNNY"),
     PRO("PRO"),
     NIGHT("NIGHT"),
     PORTRAIT("PORTRAIT"),
@@ -105,6 +106,7 @@ data class CameraHardwareCapabilities(
         get() = buildList {
             add(CaptureMode.PHOTO)
             add(CaptureMode.VIDEO)
+            add(CaptureMode.FUNNY)
             add(CaptureMode.PRO)
             add(CaptureMode.NIGHT)
             if (isPortraitSupported) add(CaptureMode.PORTRAIT)
@@ -136,6 +138,8 @@ data class CameraUiState(
     val aspectRatio: AspectRatioOption = AspectRatioOption.RATIO_4_3,
     val isBurstModeEnabled: Boolean = false,
     val isBurstCapturing: Boolean = false,
+    val funnyEffect: FunnyEffect = FunnyEffect.BULGE,
+    val funnyIntensity: Float = 0.65f,
     val macroFocusFraction: Float = 0.85f,
     val timeLapseInterval: TimeLapseInterval = TimeLapseInterval.SEC_2,
     val isTimeLapseRunning: Boolean = false,
