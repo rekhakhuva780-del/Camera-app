@@ -617,7 +617,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                             memeTopText = state.memeTopText,
                             memeBottomText = state.memeBottomText
                         )
-                        
+                    }
                     _uiState.update {
                         it.copy(
                             isCapturing = false,
